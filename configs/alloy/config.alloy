@@ -1,6 +1,6 @@
 // Scutarius Custos - Grafana Alloy pipeline
 // Reads the per-host/per-source files written by the local rsyslog receiver
-// (/var/log/remote/<hostname>.<source>.log), parses each source format and
+// (/var/log/remote/<source>.log), parses each source format and
 // pushes to the local Loki instance. Installs to /etc/alloy/config.alloy.
 //
 // Receiver line format (see configs/rsyslog receiver template):
@@ -15,7 +15,7 @@ logging {
 // ---------------------------------------------------------------- Suricata
 loki.source.file "suricata" {
   targets = [{
-    __path__ = "/var/log/remote/*.suricata.log",
+    __path__ = "/var/log/remote/suricata.log",
     job      = "suricata",
   }]
   tail_from_end = false
@@ -25,11 +25,11 @@ loki.source.file "suricata" {
 
 loki.process "suricata" {
   stage.regex {
-    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
+    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<msg>.*)$`
   }
   stage.template {
-    source   = "message"
-    template = "{{ .message }}"
+    source   = "msg"
+    template = "{{ .msg }}"
   }
   // eve.json (event_type: alert | dns | http | tls | flow ...)
   stage.json {
@@ -85,7 +85,7 @@ loki.process "suricata" {
 // ---------------------------------------------------------------- Firewall
 loki.source.file "firewall" {
   targets = [{
-    __path__ = "/var/log/remote/*.firewall.log",
+    __path__ = "/var/log/remote/firewall.log",
     job      = "firewall",
   }]
   tail_from_end = false
@@ -95,11 +95,11 @@ loki.source.file "firewall" {
 
 loki.process "firewall" {
   stage.regex {
-    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
+    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<msg>.*)$`
   }
   stage.template {
-    source   = "message"
-    template = "{{ .message }}"
+    source   = "msg"
+    template = "{{ .msg }}"
   }
   // nftables/ufw kernel log payloads, e.g.
   // SCT_FW: IN=eth0 OUT= SRC=198.51.100.23 DST=192.0.2.10 LEN=40 PROTO=TCP SPT=51234 DPT=22
@@ -150,7 +150,7 @@ loki.process "firewall" {
 // --------------------------------------------------------------------- Auth
 loki.source.file "auth" {
   targets = [{
-    __path__ = "/var/log/remote/*.auth.log",
+    __path__ = "/var/log/remote/auth.log",
     job      = "auth",
   }]
   tail_from_end = false
@@ -160,11 +160,11 @@ loki.source.file "auth" {
 
 loki.process "auth" {
   stage.regex {
-    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
+    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<msg>.*)$`
   }
   stage.template {
-    source   = "message"
-    template = "{{ .message }}"
+    source   = "msg"
+    template = "{{ .msg }}"
   }
   stage.regex {
     expression = `^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+)?(?P<service>sshd|sudo|su|CRON|cron)(?:\[\d+\])?:`
@@ -203,7 +203,7 @@ loki.process "auth" {
 // -------------------------------------------------------------------- Audit
 loki.source.file "audit" {
   targets = [{
-    __path__ = "/var/log/remote/*.audit.log",
+    __path__ = "/var/log/remote/audit.log",
     job      = "audit",
   }]
   tail_from_end = false
@@ -213,11 +213,11 @@ loki.source.file "audit" {
 
 loki.process "audit" {
   stage.regex {
-    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
+    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<msg>.*)$`
   }
   stage.template {
-    source   = "message"
-    template = "{{ .message }}"
+    source   = "msg"
+    template = "{{ .msg }}"
   }
   stage.regex {
     expression = `type=(?P<audit_type>[A-Z_]+)`
@@ -258,7 +258,7 @@ loki.process "audit" {
 // ------------------------------------------------------- Misc (catch-all)
 loki.source.file "misc" {
   targets = [{
-    __path__ = "/var/log/remote/*.misc.log",
+    __path__ = "/var/log/remote/misc.log",
     job      = "misc",
   }]
   tail_from_end = false
@@ -268,11 +268,11 @@ loki.source.file "misc" {
 
 loki.process "misc" {
   stage.regex {
-    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
+    expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<msg>.*)$`
   }
   stage.template {
-    source   = "message"
-    template = "{{ .message }}"
+    source   = "msg"
+    template = "{{ .msg }}"
   }
   stage.labels {
     values = {

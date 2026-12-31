@@ -13,7 +13,7 @@ Scutarius-Host (Sender)                     Custos-Server (Ubuntu 26.04, nativ/s
 ───────────────────────                     ─────────────────────────────────────────
 /var/log/suricata/eve.json  (alert/dns/      rsyslog TCP/514  (nur Sender-IP erlaubt)
  http/tls) ─┐                                schreibt Dateien pro Host/Quelle:
-var/log/audit/audit.log     │  rsyslog        /var/log/remote/<hostname>.
+var/log/audit/audit.log     │  rsyslog        /var/log/remote/
 var/log/auth.log            ├─ TCP/514 ─────►   {suricata,firewall,audit,auth}.log
 var/log/kern.log (nftables) │  plain, LAN         │
                             ┘                     ▼ Grafana Alloy (parst pro Quelle)
@@ -115,7 +115,7 @@ topk(10, sum by (src_ip) (count_over_time({job="firewall"}[7d])))
   Timer `scutarius-custos-rollup.timer`. Konfigurationen liegen unter
   `/etc/loki/`, `/etc/alloy/`, `/etc/rsyslog.d/`, `/etc/grafana/provisioning/`.
 - **Logs:** `journalctl -u loki -u alloy -f`; empfangene Rohdateien unter
-  `/var/log/remote/` (flach: `<hostname>.<quelle>.log`, Logrotate: 7 Tage).
+  `/var/log/remote/` (eine Datei pro Quelle, Logrotate: 7 Tage).
 - **Backup:** Konfigurationen + Secrets aus `/etc/scutarius-custos/`
   (schützen wie Passwörter) und `pg_dump scutarius_custos`. Loki-Rohdaten
   brauchen kein Backup (7 Tage, danach Archiv-Statistik).
