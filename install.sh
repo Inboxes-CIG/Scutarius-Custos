@@ -176,6 +176,13 @@ install -d -m 0755 -o loki -g loki /var/lib/loki/chunks /var/lib/loki/rules \
     /var/lib/loki/tsdb-shipper-cache
 install -d -m 0755 -o alloy -g alloy /var/lib/alloy
 install -d -m 0750 -o root -g adm /var/log/remote
+# Alloy loki.source.file only tails files that exist at startup - pre-create
+# the per-source receiver files (rsyslog appends via Dynafile with same owner/mode).
+for src in suricata firewall auth audit misc; do
+    touch "/var/log/remote/${src}.log"
+    chown syslog:adm "/var/log/remote/${src}.log"
+    chmod 0640 "/var/log/remote/${src}.log"
+done
 install -d -m 0755 /var/lib/grafana/dashboards
 
 # --- PostgreSQL archive -----------------------------------------------------------

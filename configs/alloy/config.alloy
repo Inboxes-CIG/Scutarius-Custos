@@ -31,6 +31,9 @@ loki.process "suricata" {
     source   = "msg"
     template = "{{ .msg }}"
   }
+  stage.output {
+    source = "msg"
+  }
   // eve.json (event_type: alert | dns | http | tls | flow ...)
   stage.json {
     expressions = {
@@ -101,6 +104,9 @@ loki.process "firewall" {
     source   = "msg"
     template = "{{ .msg }}"
   }
+  stage.output {
+    source = "msg"
+  }
   // nftables/ufw kernel log payloads, e.g.
   // SCT_FW: IN=eth0 OUT= SRC=198.51.100.23 DST=192.0.2.10 LEN=40 PROTO=TCP SPT=51234 DPT=22
   stage.regex {
@@ -166,6 +172,9 @@ loki.process "auth" {
     source   = "msg"
     template = "{{ .msg }}"
   }
+  stage.output {
+    source = "msg"
+  }
   stage.regex {
     expression = `^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+)?(?P<service>sshd|sudo|su|CRON|cron)(?:\[\d+\])?:`
   }
@@ -218,6 +227,9 @@ loki.process "audit" {
   stage.template {
     source   = "msg"
     template = "{{ .msg }}"
+  }
+  stage.output {
+    source = "msg"
   }
   stage.regex {
     expression = `type=(?P<audit_type>[A-Z_]+)`
@@ -273,6 +285,9 @@ loki.process "misc" {
   stage.template {
     source   = "msg"
     template = "{{ .msg }}"
+  }
+  stage.output {
+    source = "msg"
   }
   stage.labels {
     values = {

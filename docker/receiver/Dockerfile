@@ -8,7 +8,10 @@ RUN apt-get update \
         rsyslog tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /etc/rsyslog.d/50-default.conf \
- && mkdir -p /var/log/remote /var/spool/rsyslog
+ && mkdir -p /var/log/remote /var/spool/rsyslog \
+ && touch /var/log/remote/suricata.log /var/log/remote/firewall.log \
+        /var/log/remote/auth.log /var/log/remote/audit.log /var/log/remote/misc.log \
+ && chown syslog:root /var/log/remote/*.log && chmod 0644 /var/log/remote/*.log
 
 COPY docker/receiver/rsyslog.conf /etc/rsyslog.conf
 COPY configs/rsyslog/60-scutarius-custos-receiver.conf \
