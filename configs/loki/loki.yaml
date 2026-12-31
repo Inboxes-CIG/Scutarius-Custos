@@ -14,9 +14,10 @@ server:
   log_level: info
 
 common:
-  # No instance_interface_names: dskit cannot use [lo] inside Docker
-  # ("no useable address found for interfaces [lo]"), so let it pick the
-  # default (eth0/LAN) interface - ring KV is in-memory single-node anyway.
+  # Single-binary on loopback: register ring/frontend/ingester addresses
+  # as 127.0.0.1 (matches the localhost gRPC/HTTP listeners).
+  instance_interface_names:
+    - lo
   path_prefix: /var/lib/loki
   storage:
     filesystem:
@@ -65,8 +66,3 @@ ingester:
   wal:
     dir: /var/lib/loki/wal
 
-# Single-binary: querier/scheduler must reach the query-frontend component
-# at loopback, not at the host's LAN IP (which is not listening on gRPC
-# in the localhost-only native setup).
-querier:
-  frontend_address: 127.0.0.1:9096
