@@ -36,23 +36,23 @@ loki.process "suricata" {
   // eve.json (event_type: alert | dns | http | tls | flow ...)
   stage.json {
     expressions = {
-      event_type = "event_type"
-      app_proto  = "app_proto"
-      proto      = "proto"
-      src_ip     = "src_ip"
-      dest_ip    = "dest_ip"
-      src_port   = "src_port"
-      dest_port  = "dest_port"
-      timestamp  = "timestamp"
-      category   = "alert.category"
-      signature  = "alert.signature"
-      severity   = "alert.severity"
-      dns_query  = "dns.rrname"
-      tls_sni    = "tls.sni"
-      http_host  = "http.hostname"
-      http_url   = "http.url"
-      http_method = "http.http_method"
-      http_status = "http.status"
+      event_type  = "event_type",
+      app_proto   = "app_proto",
+      proto       = "proto",
+      src_ip      = "src_ip",
+      dest_ip     = "dest_ip",
+      src_port    = "src_port",
+      dest_port   = "dest_port",
+      timestamp   = "timestamp",
+      category    = "alert.category",
+      signature   = "alert.signature",
+      severity    = "alert.severity",
+      dns_query   = "dns.rrname",
+      tls_sni     = "tls.sni",
+      http_host   = "http.hostname",
+      http_url    = "http.url",
+      http_method = "http.http_method",
+      http_status = "http.status",
     }
   }
   stage.timestamp {

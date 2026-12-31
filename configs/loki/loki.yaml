@@ -40,14 +40,13 @@ storage_config:
   tsdb_shipper:
     active_index_directory: /var/lib/loki/tsdb-shipper-active
     cache_location: /var/lib/loki/tsdb-shipper-cache
-    shared_store: filesystem
 
+# Retention wird in Loki 3.x über limits_config.retention_period gesetzt.
 compactor:
   working_directory: /var/lib/loki/compactor
   retention_enabled: true
   retention_delete_delay: 2h
   retention_delete_worker_count: 150
-  retention_period: 168h
 
 limits_config:
   allow_structured_metadata: true
