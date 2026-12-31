@@ -24,6 +24,11 @@ common:
       rules_directory: /var/lib/loki/rules
   replication_factor: 1
   ring:
+    # Querier and ingester are the same single-binary process; register the
+    # loopback address so internal gRPC dials hit the localhost listener
+    # (with the default interface the ring would announce the LAN IP, where
+    # gRPC is not listening in the native localhost-only setup).
+    instance_addr: 127.0.0.1
     kvstore:
       store: inmemory
 

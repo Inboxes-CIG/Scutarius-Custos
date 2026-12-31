@@ -19,6 +19,7 @@ LOKI_URL env or http://127.0.0.1:3100.
 """
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
@@ -102,7 +103,8 @@ def loki_query(loki_url, query, at_ns, timeout):
                 f"rollup: Loki query failed (HTTP {exc.code}) "
                 f"for query {query!r}: {body}"
             ) from exc
-        except urllib.error.URLError as exc:
+        except (urllib.error.URLError, http.client.HTTPException,
+                TimeoutError, ConnectionError) as exc:
             if attempt < 5:
                 print(f"rollup: Loki unreachable ({exc}), retrying ...", file=sys.stderr)
                 time.sleep(5 * (attempt + 1))
