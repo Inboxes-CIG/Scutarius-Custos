@@ -1,0 +1,278 @@
+// Scutarius Custos - Grafana Alloy pipeline
+// Reads the per-host/per-source files written by the local rsyslog receiver
+// (/var/log/remote/<hostname>/<source>.log), parses each source format and
+// pushes to the local Loki instance. Installs to /etc/alloy/config.alloy.
+//
+// Receiver line format (see configs/rsyslog receiver template):
+//   <rfc3339>|<hostname>|<facility>|<syslogtag>|<msg>
+// `host` is extracted from field 2, `message` from field 5; the line is then
+// replaced by the bare message so Loki stores clean source payloads.
+
+logging {
+  level = "info"
+}
+
+// ---------------------------------------------------------------- Suricata
+loki.source.file "suricata" {
+  targets = [{
+    __path__ = "/var/log/remote/*/*.suricata.log",
+    job      = "suricata",
+  }]
+  tail_from_end = true
+  encoding      = "UTF-8"
+  forward_to    = [loki.process.suricata.receiver]
+}
+
+loki.process "suricata" {
+  stage.regex {
+    expressions = {
+      host    = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`,
+    }
+  }
+  stage.template {
+    source   = "message"
+    template = "{{ .message }}"
+  }
+  // eve.json (event_type: alert | dns | http | tls | flow ...)
+  stage.json {
+    expressions = {
+      event_type = "event_type"
+      app_proto  = "app_proto"
+      proto      = "proto"
+      src_ip     = "src_ip"
+      dest_ip    = "dest_ip"
+      src_port   = "src_port"
+      dest_port  = "dest_port"
+      timestamp  = "timestamp"
+      category   = "alert.category"
+      signature  = "alert.signature"
+      severity   = "alert.severity"
+      dns_query  = "dns.rrname"
+      tls_sni    = "tls.sni"
+      http_host  = "http.hostname"
+      http_url   = "http.url"
+      http_method = "http.http_method"
+      http_status = "http.status"
+    }
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "2006-01-02T15:04:05.999999999Z07:00"
+  }
+  stage.labels {
+    values = {
+      host     = "host",
+      eve_type = "event_type",
+    }
+  }
+  stage.structured_metadata {
+    values = {
+      app_proto = "app_proto",
+      proto     = "proto",
+      src_ip    = "src_ip",
+      dest_ip   = "dest_ip",
+      src_port  = "src_port",
+      dest_port = "dest_port",
+      category  = "category",
+      signature = "signature",
+      severity  = "severity",
+      dns_query = "dns_query",
+      tls_sni   = "tls_sni",
+      http_host = "http_host",
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Firewall
+loki.source.file "firewall" {
+  targets = [{
+    __path__ = "/var/log/remote/*/*.firewall.log",
+    job      = "firewall",
+  }]
+  tail_from_end = true
+  encoding      = "UTF-8"
+  forward_to    = [loki.process.firewall.receiver]
+}
+
+loki.process "firewall" {
+  stage.regex {
+    expressions = {
+      host    = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`,
+    }
+  }
+  stage.template {
+    source   = "message"
+    template = "{{ .message }}"
+  }
+  // nftables/ufw kernel log payloads, e.g.
+  // SCT_FW: IN=eth0 OUT= SRC=198.51.100.23 DST=192.0.2.10 LEN=40 PROTO=TCP SPT=51234 DPT=22
+  stage.regex {
+    expressions = {
+      in_iface  = `IN=(?P<in_iface>\S+)`,
+      out_iface = `OUT=(?P<out_iface>\S*)`,
+      src_ip    = `SRC=(?P<src_ip>\S+)`,
+      dest_ip   = `DST=(?P<dest_ip>\S+)`,
+      proto     = `PROTO=(?P<proto>\S+)`,
+      src_port  = `SPT=(?P<src_port>\d+)`,
+      dest_port = `DPT=(?P<dest_port>\d+)`,
+      action    = `(?P<action>SCT_[A-Z_]+|DROP|BLOCK|REJECT|DENY)`,
+    }
+  }
+  stage.labels {
+    values = {
+      host = "host",
+    }
+  }
+  stage.structured_metadata {
+    values = {
+      in_iface  = "in_iface",
+      out_iface = "out_iface",
+      src_ip    = "src_ip",
+      dest_ip   = "dest_ip",
+      src_port  = "src_port",
+      dest_port = "dest_port",
+      proto     = "proto",
+      action    = "action",
+    }
+  }
+}
+
+// --------------------------------------------------------------------- Auth
+loki.source.file "auth" {
+  targets = [{
+    __path__ = "/var/log/remote/*/*.auth.log",
+    job      = "auth",
+  }]
+  tail_from_end = true
+  encoding      = "UTF-8"
+  forward_to    = [loki.process.auth.receiver]
+}
+
+loki.process "auth" {
+  stage.regex {
+    expressions = {
+      host    = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`,
+    }
+  }
+  stage.template {
+    source   = "message"
+    template = "{{ .message }}"
+  }
+  stage.regex {
+    expressions = {
+      service  = `^(?:[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+)?(?P<service>sshd|sudo|su|CRON|cron)(?:\[\d+\])?:`,
+      result   = `(?P<result>Failed) password`,
+      username = `Failed password for (?:invalid user )?(?P<username>\S+) from (?P<src_ip>\S+)`,
+      src_ip   = `Failed password for .* from (?P<src_ip>\S+)`,
+    }
+  }
+  stage.regex {
+    expressions = {
+      result   = `(?P<result>Accepted) \S+ for`,
+      username = `Accepted \S+ for (?P<username>\S+) from (?P<src_ip>\S+)`,
+      src_ip   = `Accepted .* from (?P<src_ip>\S+)`,
+    }
+  }
+  stage.regex {
+    expressions = {
+      username = `sudo:\s+(?P<username>[A-Za-z0-9._-]+) :`,
+      command  = `COMMAND=(?P<command>.*)$`,
+    }
+  }
+  stage.labels {
+    values = {
+      host    = "host",
+      service = "service",
+    }
+  }
+  stage.structured_metadata {
+    values = {
+      result   = "result",
+      username = "username",
+      src_ip   = "src_ip",
+    }
+  }
+}
+
+// -------------------------------------------------------------------- Audit
+loki.source.file "audit" {
+  targets = [{
+    __path__ = "/var/log/remote/*/*.audit.log",
+    job      = "audit",
+  }]
+  tail_from_end = true
+  encoding      = "UTF-8"
+  forward_to    = [loki.process.audit.receiver]
+}
+
+loki.process "audit" {
+  stage.regex {
+    expressions = {
+      host    = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`,
+    }
+  }
+  stage.template {
+    source   = "message"
+    template = "{{ .message }}"
+  }
+  stage.regex {
+    expressions = {
+      audit_type = `type=(?P<audit_type>[A-Z_]+)`,
+      result     = `res=(?P<result>[a-z]+)`,
+      audit_key  = `key="(?P<audit_key>[^"]*)"`,
+      username   = `acct="(?P<username>[^"]*)"`,
+      auid       = `auid=(?P<auid>\d+)`,
+      exe        = `exe="(?P<exe>[^"]+)"`,
+    }
+  }
+  stage.labels {
+    values = {
+      host = "host",
+    }
+  }
+  stage.structured_metadata {
+    values = {
+      audit_type = "audit_type",
+      result     = "result",
+      audit_key  = "audit_key",
+      username   = "username",
+      auid       = "auid",
+      exe        = "exe",
+    }
+  }
+}
+
+// ------------------------------------------------------- Misc (catch-all)
+loki.source.file "misc" {
+  targets = [{
+    __path__ = "/var/log/remote/*/*.misc.log",
+    job      = "misc",
+  }]
+  tail_from_end = true
+  encoding      = "UTF-8"
+  forward_to    = [loki.process.misc.receiver]
+}
+
+loki.process "misc" {
+  stage.regex {
+    expressions = {
+      host    = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`,
+    }
+  }
+  stage.template {
+    source   = "message"
+    template = "{{ .message }}"
+  }
+  stage.labels {
+    values = {
+      host = "host",
+    }
+  }
+}
+
+// ------------------------------------------------------------------- Output
+loki.write "default" {
+  endpoint {
+    url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}

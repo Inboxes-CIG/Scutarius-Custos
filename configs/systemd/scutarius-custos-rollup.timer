@@ -1,0 +1,11 @@
+[Unit]
+Description=Scutarius Custos - daily rollup timer (previous day, 00:15 local)
+
+[Timer]
+OnCalendar=*-*-* 00:15:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=scutarius-custos-rollup.service
+
+[Install]
+WantedBy=timers.target

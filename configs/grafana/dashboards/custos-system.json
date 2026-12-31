@@ -1,0 +1,102 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Firewall events",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "sum by (proto) (count_over_time({job=\"firewall\"}[5m]))", "legendFormat": "{{proto}}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "Top blocked destination ports (7d)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "barRadius": 0, "xAxis": { "show": false }, "legend": { "show": false } },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "topk(10, sum by (dest_port) (count_over_time({job=\"firewall\"}[7d])))", "legendFormat": "{{dest_port}}", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Auth failed vs accepted",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "targets": [
+        { "datasource": { "type": "loki", "uid": "loki" }, "expr": "sum(count_over_time({job=\"auth\"} | result=\"Failed\" [5m]))", "legendFormat": "failed", "refId": "A" },
+        { "datasource": { "type": "loki", "uid": "loki" }, "expr": "sum(count_over_time({job=\"auth\"} | result=\"Accepted\" [5m]))", "legendFormat": "accepted", "refId": "B" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "barchart",
+      "title": "Top auth-failure source IPs (7d)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "barRadius": 0, "xAxis": { "show": false }, "legend": { "show": false } },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "topk(10, sum by (src_ip) (count_over_time({job=\"auth\"} | result=\"Failed\" [7d])))", "legendFormat": "{{src_ip}}", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "barchart",
+      "title": "Audit events by type (7d)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "barRadius": 0, "xAxis": { "show": false }, "legend": { "show": false } },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "topk(12, sum by (audit_type) (count_over_time({job=\"audit\"}[7d])))", "legendFormat": "{{audit_type}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "barchart",
+      "title": "Audit failures by executable (7d)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "barRadius": 0, "xAxis": { "show": false }, "legend": { "show": false } },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "topk(10, sum by (exe) (count_over_time({job=\"audit\"} | result=\"fail\" [7d])))", "legendFormat": "{{exe}}", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "logs",
+      "title": "Auth log detail (failed / sudo)",
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 24 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "options": { "dedupStrategy": "none", "enableLogDetails": true, "prettifyJSON": false, "showCommonLabels": false, "showLabels": false, "showTime": true, "sortOrder": "Descending", "wrapLogMessage": false },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "{job=\"auth\"} |~ \"Failed password|Accepted|sudo:\"", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "logs",
+      "title": "Audit failures detail",
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 24 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "options": { "dedupStrategy": "none", "enableLogDetails": true, "prettifyJSON": false, "showCommonLabels": false, "showLabels": false, "showTime": true, "sortOrder": "Descending", "wrapLogMessage": false },
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "{job=\"audit\"} | result=\"fail\"", "refId": "A" }]
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": ["scutarius-custos", "firewall", "auth", "audit"],
+  "templating": { "list": [] },
+  "time": { "from": "now-7d", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Scutarius Custos - Firewall / Auth / Audit",
+  "uid": "scutarius-custos-system",
+  "version": 1,
+  "weekStart": ""
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Scutarius Custos - daily Loki to PostgreSQL rollup
+Documentation=https://github.com/Inboxes-CIG/Scutarius-Custos
+After=network.target loki.service postgresql.service
+Wants=loki.service postgresql.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/scutarius-custos/rollup.env
+ExecStart=/usr/local/bin/scutarius-custos-rollup.py
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
