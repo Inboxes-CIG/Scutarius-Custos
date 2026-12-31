@@ -72,7 +72,7 @@
       "gridPos": { "h": 10, "w": 12, "x": 12, "y": 25 },
       "datasource": { "type": "loki", "uid": "loki" },
       "options": { "dedupStrategy": "none", "enableLogDetails": true, "prettifyJSON": true, "showCommonLabels": false, "showLabels": false, "showTime": true, "sortOrder": "Descending", "wrapLogMessage": false },
-      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "{job=\"suricata\",eve_type=\"alert\"} | json severity=\"alert.severity\" category=\"alert.category\" signature=\"alert.signature\" alert_action=\"alert.action\" | line_format \"{{.timestamp}} sev={{.severity}} {{.category}} :: {{.signature}} :: {{.src_ip}}:{{.src_port}} -> {{.dest_ip}}:{{.dest_port}} {{.proto}} action={{.alert_action}}\"", "refId": "A" }]
+      "targets": [{ "datasource": { "type": "loki", "uid": "loki" }, "expr": "{job=\"suricata\",eve_type=\"alert\"} | json severity=\"alert.severity\", category=\"alert.category\", signature=\"alert.signature\", alert_action=\"alert.action\" | line_format \"{{.timestamp}} sev={{.severity}} {{.category}} :: {{.signature}} :: {{.src_ip}}:{{.src_port}} -> {{.dest_ip}}:{{.dest_port}} {{.proto}} action={{.alert_action}}\"", "refId": "A" }]
     }
   ],
   "refresh": "1m",

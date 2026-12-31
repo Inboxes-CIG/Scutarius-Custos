@@ -36,9 +36,9 @@ TABLES = {
     "daily_suricata_alerts": (
         'sum by (host, category, signature, severity, src_ip, dest_ip, dest_port, proto) '
         '(count_over_time({{job="suricata", eve_type="alert"}} '
-        '| json category="alert.category" signature="alert.signature" '
-        'severity="alert.severity" src_ip="src_ip" dest_ip="dest_ip" '
-        'dest_port="dest_port" proto="proto" [{range}]))',
+        '| json category="alert.category", signature="alert.signature", '
+        'severity="alert.severity", src_ip="src_ip", dest_ip="dest_ip", '
+        'dest_port="dest_port", proto="proto" [{range}]))',
         [
             ("host", "text"), ("category", "text"), ("signature", "text"),
             ("severity", "int"), ("src_ip", "text"), ("dest_ip", "text"),
