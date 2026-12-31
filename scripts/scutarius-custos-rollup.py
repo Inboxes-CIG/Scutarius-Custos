@@ -87,6 +87,12 @@ def loki_query(loki_url, query, at_ns, timeout):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:500]
+        raise SystemExit(
+            f"rollup: Loki query failed (HTTP {exc.code}) "
+            f"for query {query!r}: {body}"
+        ) from exc
     except urllib.error.URLError as exc:
         raise SystemExit(f"rollup: cannot reach Loki at {loki_url}: {exc}") from exc
     if payload.get("status") != "success":
