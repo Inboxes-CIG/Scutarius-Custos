@@ -255,17 +255,36 @@ done
 } > "${STATE_DIR}/rollup.env"
 chmod 0600 "${STATE_DIR}/rollup.env"
 
-{
-    echo "GF_SERVER_HTTP_ADDR=${GRAFANA_BIND_IP}"
-    echo "GF_SERVER_HTTP_PORT=3000"
-    echo "GF_SECURITY_ADMIN_USER=admin"
-    echo "GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}"
-    echo "GF_AUTH_ANONYMOUS_ENABLED=false"
-    echo "GF_USERS_ALLOW_SIGN_UP=false"
-    echo "CUSTOS_ARCHIVE_GRAFANA_PASSWORD=${GRAFANA_PG_PW}"
-} > /etc/default/grafana-server
-chmod 0600 /etc/default/grafana-server
-cp /etc/default/grafana-server "${STATE_DIR}/grafana.env"
+# IMPORTANT: /etc/default/grafana-server also carries the deb package's own
+# CONF_FILE/DATA_DIR/LOG_DIR/... variables used by the systemd unit - never
+# overwrite the file wholesale, only set our keys (add package defaults if missing).
+grafana_env=/etc/default/grafana-server
+touch "${grafana_env}"
+for kv in \
+    "CONF_FILE=/etc/grafana/grafana.ini" \
+    "PID_FILE_DIR=/var/run/grafana" \
+    "DATA_DIR=/var/lib/grafana" \
+    "LOG_DIR=/var/log/grafana" \
+    "PLUGINS_DIR=/var/lib/grafana/plugins" \
+    "PROVISIONING_CFG_DIR=/etc/grafana/provisioning"; do
+    grep -q "^${kv%%=*}=" "${grafana_env}" || echo "${kv}" >> "${grafana_env}"
+done
+set_grafana_env() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp)"
+    grep -v "^${key}=" "${grafana_env}" > "${tmp}" || true
+    printf '%s=%s\n' "${key}" "${value}" >> "${tmp}"
+    mv "${tmp}" "${grafana_env}"
+}
+set_grafana_env GF_SERVER_HTTP_ADDR "${GRAFANA_BIND_IP}"
+set_grafana_env GF_SERVER_HTTP_PORT 3000
+set_grafana_env GF_SECURITY_ADMIN_USER admin
+set_grafana_env GF_SECURITY_ADMIN_PASSWORD "${GRAFANA_ADMIN_PASSWORD}"
+set_grafana_env GF_AUTH_ANONYMOUS_ENABLED false
+set_grafana_env GF_USERS_ALLOW_SIGN_UP false
+set_grafana_env CUSTOS_ARCHIVE_GRAFANA_PASSWORD "${GRAFANA_PG_PW}"
+chmod 0600 "${grafana_env}"
+cp "${grafana_env}" "${STATE_DIR}/grafana.env"
 chmod 0600 "${STATE_DIR}/grafana.env"
 
 # --- Validation (best effort: warn, do not abort the whole install) ----------------
