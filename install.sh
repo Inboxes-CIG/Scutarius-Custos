@@ -240,7 +240,7 @@ install -m 0644 "${SCRIPT_DIR}/configs/grafana/provisioning/dashboards/dashboard
 install -m 0644 "${SCRIPT_DIR}"/configs/grafana/dashboards/*.json \
     /var/lib/grafana/dashboards/
 
-for unit in loki alloy scutarius-custos-rollup.service scutarius-custos-rollup.timer; do
+for unit in loki.service alloy.service scutarius-custos-rollup.service scutarius-custos-rollup.timer; do
     install -m 0644 "${SCRIPT_DIR}/configs/systemd/${unit}" "/etc/systemd/system/${unit}"
 done
 
