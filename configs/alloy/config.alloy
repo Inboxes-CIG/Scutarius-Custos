@@ -1,6 +1,6 @@
 // Scutarius Custos - Grafana Alloy pipeline
 // Reads the per-host/per-source files written by the local rsyslog receiver
-// (/var/log/remote/<hostname>/<source>.log), parses each source format and
+// (/var/log/remote/<hostname>.<source>.log), parses each source format and
 // pushes to the local Loki instance. Installs to /etc/alloy/config.alloy.
 //
 // Receiver line format (see configs/rsyslog receiver template):
@@ -14,7 +14,7 @@ logging {
 
 // ---------------------------------------------------------------- Suricata
 discovery.file "suricata" {
-  files            = ["/var/log/remote/*/*.suricata.log"]
+  files            = ["/var/log/remote/*.suricata.log"]
   refresh_interval = "10s"
 }
 
@@ -62,7 +62,7 @@ loki.process "suricata" {
   }
   stage.timestamp {
     source = "timestamp"
-    format = "2006-01-02T15:04:05.999999999Z07:00"
+    format = "2006-01-02T15:04:05.999999999-0700"
   }
   stage.labels {
     values = {
@@ -91,7 +91,7 @@ loki.process "suricata" {
 
 // ---------------------------------------------------------------- Firewall
 discovery.file "firewall" {
-  files            = ["/var/log/remote/*/*.firewall.log"]
+  files            = ["/var/log/remote/*.firewall.log"]
   refresh_interval = "10s"
 }
 
@@ -163,7 +163,7 @@ loki.process "firewall" {
 
 // --------------------------------------------------------------------- Auth
 discovery.file "auth" {
-  files            = ["/var/log/remote/*/*.auth.log"]
+  files            = ["/var/log/remote/*.auth.log"]
   refresh_interval = "10s"
 }
 
@@ -223,7 +223,7 @@ loki.process "auth" {
 
 // -------------------------------------------------------------------- Audit
 discovery.file "audit" {
-  files            = ["/var/log/remote/*/*.audit.log"]
+  files            = ["/var/log/remote/*.audit.log"]
   refresh_interval = "10s"
 }
 
@@ -285,7 +285,7 @@ loki.process "audit" {
 
 // ------------------------------------------------------- Misc (catch-all)
 discovery.file "misc" {
-  files            = ["/var/log/remote/*/*.misc.log"]
+  files            = ["/var/log/remote/*.misc.log"]
   refresh_interval = "10s"
 }
 
