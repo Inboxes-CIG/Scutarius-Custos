@@ -13,12 +13,17 @@ logging {
 }
 
 // ---------------------------------------------------------------- Suricata
-loki.source.file "suricata" {
+discovery.file "suricata" {
   targets = [{
     __path__ = "/var/log/remote/*/*.suricata.log",
     job      = "suricata",
   }]
-  tail_from_end = true
+  refresh_interval = "10s"
+}
+
+loki.source.file "suricata" {
+  targets       = discovery.file.suricata.targets
+  tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.suricata.receiver]
 }
@@ -83,12 +88,17 @@ loki.process "suricata" {
 }
 
 // ---------------------------------------------------------------- Firewall
-loki.source.file "firewall" {
+discovery.file "firewall" {
   targets = [{
     __path__ = "/var/log/remote/*/*.firewall.log",
     job      = "firewall",
   }]
-  tail_from_end = true
+  refresh_interval = "10s"
+}
+
+loki.source.file "firewall" {
+  targets       = discovery.file.firewall.targets
+  tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.firewall.receiver]
 }
@@ -148,12 +158,17 @@ loki.process "firewall" {
 }
 
 // --------------------------------------------------------------------- Auth
-loki.source.file "auth" {
+discovery.file "auth" {
   targets = [{
     __path__ = "/var/log/remote/*/*.auth.log",
     job      = "auth",
   }]
-  tail_from_end = true
+  refresh_interval = "10s"
+}
+
+loki.source.file "auth" {
+  targets       = discovery.file.auth.targets
+  tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.auth.receiver]
 }
@@ -201,12 +216,17 @@ loki.process "auth" {
 }
 
 // -------------------------------------------------------------------- Audit
-loki.source.file "audit" {
+discovery.file "audit" {
   targets = [{
     __path__ = "/var/log/remote/*/*.audit.log",
     job      = "audit",
   }]
-  tail_from_end = true
+  refresh_interval = "10s"
+}
+
+loki.source.file "audit" {
+  targets       = discovery.file.audit.targets
+  tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.audit.receiver]
 }
@@ -256,12 +276,17 @@ loki.process "audit" {
 }
 
 // ------------------------------------------------------- Misc (catch-all)
-loki.source.file "misc" {
+discovery.file "misc" {
   targets = [{
     __path__ = "/var/log/remote/*/*.misc.log",
     job      = "misc",
   }]
-  tail_from_end = true
+  refresh_interval = "10s"
+}
+
+loki.source.file "misc" {
+  targets       = discovery.file.misc.targets
+  tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.misc.receiver]
 }
