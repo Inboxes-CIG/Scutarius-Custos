@@ -128,7 +128,10 @@ topk(10, sum by (src_ip) (count_over_time({job="firewall"}[7d])))
 
 - TCP/514 ist **Plaintext** — niemals über WAN/VPN-fremde Netze routen;
   Receiver-Firewall strikt auf die Sender-IP beschränken (Installer macht's).
-- Loki (3100) und PostgreSQL (5432) lauschen nur auf localhost.
+- Loki-HTTP (3100) und PostgreSQL (5432) lauschen nur auf localhost.
+  Lokis interner gRPC-Port (9096) lauscht dagegen auf allen Interfaces
+  (Single-Binary-Kommunikation) — per Firewall auf localhost beschränken
+  bzw. nicht aus dem LAN freigeben.
 - Grafana nur im LAN, Login Pflicht, anonymer Zugriff deaktiviert.
 - IPs und Felder mit hoher Kardinalität (src_ip, Signaturen, User) laufen als
   *Structured Metadata* in Loki, nicht als Index-Labels.

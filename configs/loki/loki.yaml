@@ -9,15 +9,18 @@ server:
   # network; no port is published to the host).
   http_listen_address: "${CUSTOS_LOKI_LISTEN_ADDRESS:-127.0.0.1}"
   http_listen_port: 3100
-  grpc_listen_address: "${CUSTOS_LOKI_LISTEN_ADDRESS:-127.0.0.1}"
+  # gRPC must listen on all interfaces: single-binary frontend/ingester
+  # register their default-interface IP in the ring and dial each other
+  # there. Restrict 9096 via the host firewall (it is internal only;
+  # the HTTP API above stays localhost-only in the native variant).
+  grpc_listen_address: "${CUSTOS_LOKI_LISTEN_ADDRESS:-0.0.0.0}"
   grpc_listen_port: 9096
   log_level: info
 
 common:
-  # Single-binary on loopback: register ring/frontend/ingester addresses
-  # as 127.0.0.1 (matches the localhost gRPC/HTTP listeners).
-  instance_interface_names:
-    - lo
+  # No instance_interface_names: [lo] is rejected by dskit ("no useable
+  # address found for interfaces [lo]"), so the ring announces the default
+  # interface IP - reachable because gRPC listens on 0.0.0.0 (see above).
   path_prefix: /var/lib/loki
   storage:
     filesystem:
