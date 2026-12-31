@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,18 +84,30 @@ MAX_ROWS_PER_TABLE_DAY = 20000
 def loki_query(loki_url, query, at_ns, timeout):
     params = urllib.parse.urlencode({"query": query, "time": str(at_ns)})
     url = loki_url.rstrip("/") + "/loki/api/v1/query?" + params
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", "replace")[:500]
-        raise SystemExit(
-            f"rollup: Loki query failed (HTTP {exc.code}) "
-            f"for query {query!r}: {body}"
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise SystemExit(f"rollup: cannot reach Loki at {loki_url}: {exc}") from exc
+    # Retry transient failures (Loki still starting: ingester not yet in the
+    # ring answers 503/504 for a while). Parse errors (400) fail immediately.
+    for attempt in range(6):
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")[:500]
+            if exc.code >= 500 and attempt < 5:
+                print(f"rollup: Loki HTTP {exc.code}, retrying ...", file=sys.stderr)
+                time.sleep(5 * (attempt + 1))
+                continue
+            raise SystemExit(
+                f"rollup: Loki query failed (HTTP {exc.code}) "
+                f"for query {query!r}: {body}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            if attempt < 5:
+                print(f"rollup: Loki unreachable ({exc}), retrying ...", file=sys.stderr)
+                time.sleep(5 * (attempt + 1))
+                continue
+            raise SystemExit(f"rollup: cannot reach Loki at {loki_url}: {exc}") from exc
     if payload.get("status") != "success":
         raise SystemExit(f"rollup: Loki query failed: {payload.get('error') or payload}")
     return payload["data"]["result"]
