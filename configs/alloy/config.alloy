@@ -13,24 +13,17 @@ logging {
 }
 
 // ---------------------------------------------------------------- Suricata
-discovery.file "suricata" {
-  files            = ["/var/log/remote/*.suricata.log"]
-  refresh_interval = "10s"
-}
-
 loki.source.file "suricata" {
-  targets       = discovery.file.suricata.targets
+  targets = [{
+    __path__ = "/var/log/remote/*.suricata.log",
+    job      = "suricata",
+  }]
   tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.suricata.receiver]
 }
 
 loki.process "suricata" {
-  stage.static_labels {
-    values = {
-      job = "suricata",
-    }
-  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -90,24 +83,17 @@ loki.process "suricata" {
 }
 
 // ---------------------------------------------------------------- Firewall
-discovery.file "firewall" {
-  files            = ["/var/log/remote/*.firewall.log"]
-  refresh_interval = "10s"
-}
-
 loki.source.file "firewall" {
-  targets       = discovery.file.firewall.targets
+  targets = [{
+    __path__ = "/var/log/remote/*.firewall.log",
+    job      = "firewall",
+  }]
   tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.firewall.receiver]
 }
 
 loki.process "firewall" {
-  stage.static_labels {
-    values = {
-      job = "firewall",
-    }
-  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -162,24 +148,17 @@ loki.process "firewall" {
 }
 
 // --------------------------------------------------------------------- Auth
-discovery.file "auth" {
-  files            = ["/var/log/remote/*.auth.log"]
-  refresh_interval = "10s"
-}
-
 loki.source.file "auth" {
-  targets       = discovery.file.auth.targets
+  targets = [{
+    __path__ = "/var/log/remote/*.auth.log",
+    job      = "auth",
+  }]
   tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.auth.receiver]
 }
 
 loki.process "auth" {
-  stage.static_labels {
-    values = {
-      job = "auth",
-    }
-  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -222,24 +201,17 @@ loki.process "auth" {
 }
 
 // -------------------------------------------------------------------- Audit
-discovery.file "audit" {
-  files            = ["/var/log/remote/*.audit.log"]
-  refresh_interval = "10s"
-}
-
 loki.source.file "audit" {
-  targets       = discovery.file.audit.targets
+  targets = [{
+    __path__ = "/var/log/remote/*.audit.log",
+    job      = "audit",
+  }]
   tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.audit.receiver]
 }
 
 loki.process "audit" {
-  stage.static_labels {
-    values = {
-      job = "audit",
-    }
-  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -284,24 +256,17 @@ loki.process "audit" {
 }
 
 // ------------------------------------------------------- Misc (catch-all)
-discovery.file "misc" {
-  files            = ["/var/log/remote/*.misc.log"]
-  refresh_interval = "10s"
-}
-
 loki.source.file "misc" {
-  targets       = discovery.file.misc.targets
+  targets = [{
+    __path__ = "/var/log/remote/*.misc.log",
+    job      = "misc",
+  }]
   tail_from_end = false
   encoding      = "UTF-8"
   forward_to    = [loki.process.misc.receiver]
 }
 
 loki.process "misc" {
-  stage.static_labels {
-    values = {
-      job = "misc",
-    }
-  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
