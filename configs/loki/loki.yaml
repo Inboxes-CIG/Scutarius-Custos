@@ -64,3 +64,9 @@ limits_config:
 ingester:
   wal:
     dir: /var/lib/loki/wal
+
+# Single-binary: querier/scheduler must reach the query-frontend component
+# at loopback, not at the host's LAN IP (which is not listening on gRPC
+# in the localhost-only native setup).
+querier:
+  frontend_address: 127.0.0.1:9096
