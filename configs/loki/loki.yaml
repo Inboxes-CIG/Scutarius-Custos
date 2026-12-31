@@ -14,8 +14,9 @@ server:
   log_level: info
 
 common:
-  instance_interface_names:
-    - lo
+  # No instance_interface_names: dskit cannot use [lo] inside Docker
+  # ("no useable address found for interfaces [lo]"), so let it pick the
+  # default (eth0/LAN) interface - ring KV is in-memory single-node anyway.
   path_prefix: /var/lib/loki
   storage:
     filesystem:
