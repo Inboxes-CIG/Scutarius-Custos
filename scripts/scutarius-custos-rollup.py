@@ -25,7 +25,7 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
+import time as time_module
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,7 +97,7 @@ def loki_query(loki_url, query, at_ns, timeout):
             body = exc.read().decode("utf-8", "replace")[:500]
             if exc.code >= 500 and attempt < 5:
                 print(f"rollup: Loki HTTP {exc.code}, retrying ...", file=sys.stderr)
-                time.sleep(5 * (attempt + 1))
+                time_module.sleep(5 * (attempt + 1))
                 continue
             raise SystemExit(
                 f"rollup: Loki query failed (HTTP {exc.code}) "
@@ -107,7 +107,7 @@ def loki_query(loki_url, query, at_ns, timeout):
                 TimeoutError, ConnectionError) as exc:
             if attempt < 5:
                 print(f"rollup: Loki unreachable ({exc}), retrying ...", file=sys.stderr)
-                time.sleep(5 * (attempt + 1))
+                time_module.sleep(5 * (attempt + 1))
                 continue
             raise SystemExit(f"rollup: cannot reach Loki at {loki_url}: {exc}") from exc
     if payload.get("status") != "success":
