@@ -321,8 +321,13 @@ systemctl restart loki
 systemctl restart alloy
 systemctl restart grafana-server
 systemctl start scutarius-custos-rollup.timer
+log "Waiting for Loki readiness"
+for _ in $(seq 1 60); do
+    curl -fsS http://127.0.0.1:3100/ready >/dev/null 2>&1 && break
+    sleep 2
+done
 systemctl start scutarius-custos-rollup.service \
-    || warn "Initial rollup run failed (normal if Loki is still starting) - retry: systemctl start scutarius-custos-rollup.service"
+    || warn "Initial rollup run failed - retry: systemctl start scutarius-custos-rollup.service"
 
 cat <<EOF
 
