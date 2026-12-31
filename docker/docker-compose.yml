@@ -1,0 +1,116 @@
+# Scutarius Custos - Docker variant
+# Run from this directory:  cp .env.example .env && docker compose up -d --build
+# Same configs/dashboards/schema as the native install (see ../README.md);
+# only endpoints that differ inside a compose network are parameterized
+# via environment variables (see configs/loki/loki.yaml, configs/alloy/).
+
+name: scutarius-custos
+
+services:
+  receiver:
+    build:
+      context: ..
+      dockerfile: docker/receiver/Dockerfile
+    restart: unless-stopped
+    ports:
+      # Plain TCP/514 from the Scutarius sender. Restrict on the host
+      # firewall / binder to the sender IP (RECEIVER_BIND_IP in .env).
+      - "${RECEIVER_BIND_IP:-0.0.0.0}:${RSYSLOG_PORT:-514}:514/tcp"
+    volumes:
+      - remote-logs:/var/log/remote
+
+  loki:
+    image: grafana/loki:3.4.2
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/loki.yaml
+      - -config.expand-env=true
+    environment:
+      # Only reachable inside the compose network - no host port published.
+      CUSTOS_LOKI_LISTEN_ADDRESS: "0.0.0.0"
+    volumes:
+      - ../configs/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/var/lib/loki
+
+  alloy:
+    image: grafana/alloy:v1.9.2
+    restart: unless-stopped
+    command:
+      - run
+      - --storage.path=/var/lib/alloy
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      CUSTOS_LOKI_PUSH_URL: "http://loki:3100/loki/api/v1/push"
+    volumes:
+      - remote-logs:/var/log/remote:ro
+      - ../configs/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy
+    depends_on:
+      - loki
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: scutarius_custos
+      POSTGRES_USER: custos_rollup
+      POSTGRES_PASSWORD: "${CUSTOS_ROLLUP_PASSWORD:?Set CUSTOS_ROLLUP_PASSWORD in docker/.env}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../configs/postgres/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U custos_rollup -d scutarius_custos"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_BIND_IP:-0.0.0.0}:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in docker/.env}"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Docker variant uses the single custos_rollup DB user for Grafana too
+      # (read-only by convention); native install has a separate read-only user.
+      CUSTOS_ARCHIVE_GRAFANA_PASSWORD: "${CUSTOS_ROLLUP_PASSWORD:?Set CUSTOS_ROLLUP_PASSWORD in docker/.env}"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ../configs/grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ../configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      loki:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  rollup:
+    build:
+      context: ..
+      dockerfile: docker/rollup/Dockerfile
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: scutarius_custos
+      PGUSER: custos_rollup
+      PGPASSWORD: "${CUSTOS_ROLLUP_PASSWORD:?Set CUSTOS_ROLLUP_PASSWORD in docker/.env}"
+      LOKI_URL: "http://loki:3100"
+      CUSTOS_TIMEZONE: "${CUSTOS_TIMEZONE:-Europe/Berlin}"
+    depends_on:
+      loki:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+volumes:
+  remote-logs:
+  loki-data:
+  alloy-data:
+  postgres-data:
+  grafana-data:

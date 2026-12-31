@@ -1,0 +1,25 @@
+# Scutarius Custos rsyslog receiver (Docker variant)
+# Reuses the native receiver config; only file modes/groups are relaxed so
+# the Alloy container (different uid) can read the shared volume.
+FROM ubuntu:24.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        rsyslog tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -f /etc/rsyslog.d/50-default.conf \
+ && mkdir -p /var/log/remote /var/spool/rsyslog
+
+COPY docker/receiver/rsyslog.conf /etc/rsyslog.conf
+COPY configs/rsyslog/60-scutarius-custos-receiver.conf \
+     /etc/rsyslog.d/60-scutarius-custos-receiver.conf
+
+RUN sed -i \
+      -e 's/fileCreateMode="0640"/fileCreateMode="0644"/' \
+      -e 's/dirCreateMode="0750"/dirCreateMode="0755"/' \
+      -e 's/fileGroup="adm"/fileGroup="root"/' \
+      -e 's/dirGroup="adm"/dirGroup="root"/' \
+      /etc/rsyslog.d/60-scutarius-custos-receiver.conf
+
+EXPOSE 514
+CMD ["rsyslogd", "-n"]

@@ -273,6 +273,7 @@ loki.process "misc" {
 // ------------------------------------------------------------------- Output
 loki.write "default" {
   endpoint {
-    url = "http://127.0.0.1:3100/loki/api/v1/push"
+    // Native install: localhost. Docker variant sets CUSTOS_LOKI_PUSH_URL=http://loki:3100/...
+    url = coalesce(sys.env("CUSTOS_LOKI_PUSH_URL"), "http://127.0.0.1:3100/loki/api/v1/push")
   }
 }

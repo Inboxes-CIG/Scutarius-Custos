@@ -39,7 +39,18 @@ var/log/kern.log (nftables) │  plain, LAN         │
 - Einen Scutarius-Host mit rsyslog-Sendern (Snippet liegt bei, s. u.)
 - Netzwerk: Sender → Receiver TCP/514, Browser → Grafana TCP/3000
 
-## Installation (Receiver)
+## Docker-Variante
+
+Alternativ zur nativen Installation gibt es einen gleichwertigen
+Docker-Compose-Stack unter [`docker/`](docker/README.md) — dieselben
+Configs/Parser/Dashboards, keine systemd-Units. Schnellstart:
+
+```bash
+cd docker && cp .env.example .env   # LAN-IP + Passwörter setzen
+docker compose up -d --build
+```
+
+## Installation (Receiver, nativ)
 
 ```bash
 git clone https://github.com/Inboxes-CIG/Scutarius-Custos.git
