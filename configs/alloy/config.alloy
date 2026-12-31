@@ -14,10 +14,7 @@ logging {
 
 // ---------------------------------------------------------------- Suricata
 discovery.file "suricata" {
-  targets = [{
-    __path__ = "/var/log/remote/*/*.suricata.log",
-    job      = "suricata",
-  }]
+  files            = ["/var/log/remote/*/*.suricata.log"]
   refresh_interval = "10s"
 }
 
@@ -29,6 +26,11 @@ loki.source.file "suricata" {
 }
 
 loki.process "suricata" {
+  stage.static_labels {
+    values = {
+      job = "suricata",
+    }
+  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -89,10 +91,7 @@ loki.process "suricata" {
 
 // ---------------------------------------------------------------- Firewall
 discovery.file "firewall" {
-  targets = [{
-    __path__ = "/var/log/remote/*/*.firewall.log",
-    job      = "firewall",
-  }]
+  files            = ["/var/log/remote/*/*.firewall.log"]
   refresh_interval = "10s"
 }
 
@@ -104,6 +103,11 @@ loki.source.file "firewall" {
 }
 
 loki.process "firewall" {
+  stage.static_labels {
+    values = {
+      job = "firewall",
+    }
+  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -159,10 +163,7 @@ loki.process "firewall" {
 
 // --------------------------------------------------------------------- Auth
 discovery.file "auth" {
-  targets = [{
-    __path__ = "/var/log/remote/*/*.auth.log",
-    job      = "auth",
-  }]
+  files            = ["/var/log/remote/*/*.auth.log"]
   refresh_interval = "10s"
 }
 
@@ -174,6 +175,11 @@ loki.source.file "auth" {
 }
 
 loki.process "auth" {
+  stage.static_labels {
+    values = {
+      job = "auth",
+    }
+  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -217,10 +223,7 @@ loki.process "auth" {
 
 // -------------------------------------------------------------------- Audit
 discovery.file "audit" {
-  targets = [{
-    __path__ = "/var/log/remote/*/*.audit.log",
-    job      = "audit",
-  }]
+  files            = ["/var/log/remote/*/*.audit.log"]
   refresh_interval = "10s"
 }
 
@@ -232,6 +235,11 @@ loki.source.file "audit" {
 }
 
 loki.process "audit" {
+  stage.static_labels {
+    values = {
+      job = "audit",
+    }
+  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
@@ -277,10 +285,7 @@ loki.process "audit" {
 
 // ------------------------------------------------------- Misc (catch-all)
 discovery.file "misc" {
-  targets = [{
-    __path__ = "/var/log/remote/*/*.misc.log",
-    job      = "misc",
-  }]
+  files            = ["/var/log/remote/*/*.misc.log"]
   refresh_interval = "10s"
 }
 
@@ -292,6 +297,11 @@ loki.source.file "misc" {
 }
 
 loki.process "misc" {
+  stage.static_labels {
+    values = {
+      job = "misc",
+    }
+  }
   stage.regex {
     expression = `^(?:[^|]+\|)(?P<host>[^|]+)\|[^|]+\|[^|]*\|(?P<message>.*)$`
   }
