@@ -1110,7 +1110,6 @@
             left: 12, bottom: 8, itemWidth: 14, itemHeight: 10,
             calculable: false
           },
-          geo: { roam: interactive },
           series: [
             {
               id: "wm-map", type: "map", map: "custOS-world", roam: interactive,
