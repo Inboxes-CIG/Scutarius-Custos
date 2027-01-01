@@ -90,9 +90,18 @@ def series_points(series):
         points = []
         for pair in vals:
             try:
-                points.append([int(int(pair[0]) // 1_000_000), float(pair[1])])
+                raw = float(pair[0])
+                value = float(pair[1])
             except (TypeError, ValueError, IndexError):
                 continue
+            # Loki metric results carry epoch seconds; log lines use ns.
+            if raw > 1e14:        # nanoseconds
+                ts_ms = raw / 1_000_000
+            elif raw > 1e11:      # milliseconds
+                ts_ms = raw
+            else:                 # seconds
+                ts_ms = raw * 1000
+            points.append([int(ts_ms), value])
         metric = entry.get("metric", {})
         out.append({"metric": metric, "points": points})
     return out

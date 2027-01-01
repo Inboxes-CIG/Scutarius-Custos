@@ -762,16 +762,34 @@
       },
       rangeWindow: function (r) {
         var secs = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[r] || 86400;
+        // Keep in sync with backend loki.step_for().
+        var stepSecs = secs <= 3600 ? 60 : secs <= 21600 ? 300 : secs <= 86400 ? 900 : 3600;
         var now = Date.now();
-        return { min: now - secs * 1000, max: now };
+        return { min: now - secs * 1000, max: now, stepMs: stepSecs * 1000 };
+      },
+      fillSteps: function (points, win) {
+        if (!win || !win.stepMs || !points.length) return points;
+        var step = win.stepMs;
+        var sorted = points.slice().sort(function (a, b) { return a[0] - b[0]; });
+        var byTs = {};
+        sorted.forEach(function (p) { byTs[p[0]] = (byTs[p[0]] || 0) + p[1]; });
+        var first = sorted[0][0];
+        var start = first - Math.floor((first - win.min) / step) * step;
+        var out = [];
+        for (var t = start; t <= win.max; t += step) {
+          out.push([t, byTs[t] || 0]);
+        }
+        return out;
       },
       lineChart: function (id, series, nameFn, win) {
         var chart = this.getChart(id);
         if (!chart) return;
         var p = this.palette();
         var colors = this.chartColors();
+        var self = this;
         var echartsSeries = (series || []).map(function (s, idx) {
           var points = (s.points || []).filter(function (pt) { return pt && pt.length >= 2; });
+          points = self.fillSteps(points, win);
           if (!points.length) return null;
           return {
             name: nameFn ? nameFn(s.metric || {}) : "",
@@ -1395,7 +1413,8 @@
             if ((self.arch.series.alerts || []).length) {
               arWin = {
                 min: Date.parse(self.arch.series.alerts[0].day + "T00:00:00") - 86400000,
-                max: Date.now()
+                max: Date.now(),
+                stepMs: 86400000
               };
             }
             self.lineChart("ar-alerts", dailySeries(self.arch.series.alerts, "Alerts"), function () { return "Alerts"; }, arWin);

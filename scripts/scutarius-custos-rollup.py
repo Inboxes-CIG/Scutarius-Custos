@@ -35,12 +35,11 @@ from zoneinfo import ZoneInfo
 # table -> (logql template with {range} placeholder, [(column, kind), ...])
 # kind: "text" or "int". Dimension order must match the table definition.
 TABLES = {
+    # Grouping fields are Structured Metadata pushed by Alloy — no LogQL JSON
+    # parser needed (it rejects lines with a leading space from real senders).
     "daily_suricata_alerts": (
         'sum by (host, category, signature, severity, src_ip, dest_ip, dest_port, proto) '
-        '(count_over_time({{job="suricata", eve_type="alert"}} '
-        '| json category="alert.category", signature="alert.signature", '
-        'severity="alert.severity", src_ip="src_ip", dest_ip="dest_ip", '
-        'dest_port="dest_port", proto="proto" | __error__="" [{range}]))',
+        '(count_over_time({{job="suricata", eve_type="alert"}} [{range}]))',
         [
             ("host", "text"), ("category", "text"), ("signature", "text"),
             ("severity", "int"), ("src_ip", "text"), ("dest_ip", "text"),
@@ -49,7 +48,7 @@ TABLES = {
     ),
     "daily_suricata_events": (
         'sum by (host, eve_type, app_proto) '
-        '(count_over_time({{job="suricata"}} | json app_proto="app_proto" | __error__="" [{range}]))',
+        '(count_over_time({{job="suricata"}} [{range}]))',
         [("host", "text"), ("eve_type", "text"), ("app_proto", "text")],
     ),
     "daily_firewall": (

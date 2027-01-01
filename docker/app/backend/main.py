@@ -554,10 +554,12 @@ def suricata_stats(range: str = Query("7d"), _user: dict = Depends(get_current_u
     flow_top = []
     try:
         merged = {}
-        for alias, json_path in (("bts", "flow.bytes_toserver"), ("btc", "flow.bytes_toclient")):
+        for alias, field in (("bts", "bytes_toserver"), ("btc", "bytes_toclient")):
+            # Regexp extraction instead of the JSON parser: it also matches
+            # stored lines with a leading space from real senders.
             flow_query = (
                 f'sum by (src_ip, dest_ip) (sum_over_time('
-                f'{{job="suricata", eve_type="flow"}} | json {alias}="{json_path}" '
+                f'{{job="suricata", eve_type="flow"}} | regexp "{field}\\":(?P<{alias}>[0-9]+)" '
                 f'| __error__="" | unwrap {alias} [{range_s}s]))'
             )
             for entry in loki.query_instant(flow_query, at_ns=now_ns()):
