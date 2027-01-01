@@ -1054,14 +1054,9 @@
       ensureWorldRegistered: async function () {
         if (window._custOsWorldRegistered) return true;
         if (!window._worldGeoPromise) {
-          window._worldGeoPromise = fetch("/assets/maps/countries-110m.json")
+          window._worldGeoPromise = fetch("/assets/maps/world.json")
             .then(function (r) { return r.json(); })
-            .then(function (topo) {
-              var geo = window.topojson.feature(topo, topo.objects.countries);
-              window._worldIdToName = {};
-              (geo.features || []).forEach(function (f) {
-                window._worldIdToName[String(f.id)] = (f.properties && f.properties.name) || String(f.id);
-              });
+            .then(function (geo) {
               window.echarts.registerMap("custOS-world", geo);
               window._custOsWorldRegistered = true;
               return true;
@@ -1071,9 +1066,23 @@
       },
       worldOption: function (data, interactive) {
         var p = this.palette();
-        var idToName = window._worldIdToName || {};
-        var mapData = Object.keys(data.countries || {}).map(function (num) {
-          return { name: idToName[num] || num, value: data.countries[num] };
+        // DB-IP country names -> ECharts world map names (only where they differ).
+        var aliases = {
+          "Democratic Republic of the Congo": "Dem. Rep. Congo",
+          "Dominican Republic": "Dominican Rep.",
+          "Central African Republic": "Central African Rep.",
+          "South Sudan": "S. Sudan",
+          "Bosnia and Herzegovina": "Bosnia and Herz.",
+          "North Macedonia": "Macedonia",
+          "Eswatini": "Swaziland",
+          "Czechia": "Czech Republic",
+          "Timor-Leste": "East Timor",
+          "Republic of the Congo": "Congo",
+          "Türkiye": "Turkey",
+          "United States of America": "United States"
+        };
+        var mapData = Object.keys(data.countries || {}).map(function (countryName) {
+          return { name: aliases[countryName] || countryName, value: data.countries[countryName] };
         });
         var points = (data.points || []).map(function (pt) {
           return {

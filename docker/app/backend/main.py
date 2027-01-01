@@ -27,7 +27,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import alerts, auth, db, geoip, loki
-from .iso3166 import ALPHA2_TO_NUMERIC
 
 VERSION = os.environ.get("CUSTOS_VERSION", "0.2.0-dev")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -1006,11 +1005,12 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
             private_count += 1
             continue
         code = (geo.get("country_code") or "").upper()
-        numeric = ALPHA2_TO_NUMERIC.get(code)
-        if not geo.get("found") or not numeric:
+        country_name = geo.get("country_name") or code
+        if not geo.get("found") or not code:
             unlocated += 1
             continue
-        countries[numeric] = countries.get(numeric, 0) + 1
+        # Keyed by country name: the vendored ECharts world map uses names.
+        countries[country_name] = countries.get(country_name, 0) + 1
         lat, lon = geo.get("latitude"), geo.get("longitude")
         if lat is not None and lon is not None:
             try:
