@@ -49,7 +49,11 @@ die eingebaute Option nur zur Referenz.
 | `mailpit` | `axllent/mailpit:latest` | **Profil `mailtest`:** lokale SMTP-Senke + Web-UI auf `127.0.0.1:${MAILPIT_UI_PORT}` |
 
 Alle Daten liegen in benannten Volumes (`remote-logs`, `loki-data`,
-`alloy-data`, `postgres-data`).
+`alloy-data`, `postgres-data`, `geoip-data`). Die GeoIP-Datenbanken in
+`geoip-data` (DB-IP Lite: Stadt + ASN) lädt die App beim Start selbst
+herunter und aktualisiert sie wöchentlich — ein manueller Upload ist
+nicht nötig (dafür braucht der Host einmalig Internetzugriff auf
+`download.db-ip.com`; ohne Netz bleibt die zuletzt geladene DB aktiv).
 
 ## Alarm-Mails testen (Mailpit)
 

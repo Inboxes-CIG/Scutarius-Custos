@@ -32,6 +32,9 @@ var/log/kern.log (nftables) │  plain, LAN       ▼ Grafana Alloy (parst pro Q
   Empfangsdateien rotiert der Receiver per logrotate ebenfalls nach 7 Tagen.
 - **Statistiken:** tägliche Rollups (pro Kategorie/Signatur/IP/Port/User/…) in
   PostgreSQL, **unbefristet**, in der App unter „Archiv“ ausgewertet.
+- **GeoIP:** Die App lädt DB-IP-Lite-Datenbanken (Stadt + ASN) automatisch
+  herunter und aktualisiert sie wöchentlich (Volume `geoip-data`) — genutzt
+  für das IP-Dossier und die Weltkarte, ganz ohne manuelles Hochladen.
 - **Transport:** rsyslog über TCP/514, plain — nur im vertrauten LAN, auf die
   Sender-IP beschränkt (Host-Firewall/`RECEIVER_BIND_IP`). Der Sender puffert
   per Disk-Queue, wenn der Receiver kurz nicht erreichbar ist.
@@ -58,11 +61,13 @@ Sender-Konfiguration ändert sich für v0.2.0 nichts.
 
 ## Web-App
 
-Die Oberfläche ist eine eigene, deutschsprachige App im Scutarius-Design:
+Die Oberfläche ist eine eigene App im Scutarius-Design (Deutsch/English
+umschaltbar, Startwert aus der Browser-Sprache):
 Sidebar-Shell, Karten/Badges/Tabs und die fünf Scutarius-Designs
 (`ops`, `nightwatch`, `daylight`, `ironclad`, `terra`, je hell/dunkel) —
 Umschalter in der Sidebar, Auswahl wird im Browser gespeichert
-(`localStorage`, gleiche Keys wie Scutarius).
+(`localStorage`, gleiche Keys wie Scutarius). Alarm-Mails folgen der per
+`CUSTOS_MAIL_LANGUAGE` gesetzten Sprache (Standard Deutsch).
 
 Seiten:
 
@@ -74,6 +79,9 @@ Seiten:
 | Auth & Audit | Fehlgeschlagene vs. erfolgreiche Logins, betroffene IPs/User, sudo, auditd nach Typ/Fehler |
 | Ereignissuche | Freie Suche über alle Quellen mit Filtern (IP, Port, Kategorie, User …) und Drill-downs aus allen Listen |
 | Archiv | Tages-Trends aus PostgreSQL (30 Tage bis gesamt), Top-Block-IPs/-Signaturen |
+| Weltkarte | Länderfärbung nach Häufigkeit (Firewall-Blocks/Suricata-Alerts umschaltbar) + optionale Live-Impulse, die bei neuen Logs an der Herkunftsstadt aufblitzen |
+| IP-Dossier | Geo/ASN/PTR, Zähler, Top-Ports/Signaturen und Timeline zu einer IP (Aufruf aus allen Listen) |
+| Status (Admin) | Dienstzustand, Ingest-Verzögerung, Empfänger-Dateien, Speicher, Rollup-Verlauf, Parser-Fehler, GeoIP-/SMTP-Status |
 | Alerts | Alarmregeln (Schwellen/Fenster einstellbar, stummschaltbar), Incidents bestätigen, SMTP-Status/Testmail |
 | Benutzer & Konto | Admin: Benutzer mit Rollen verwalten; alle: eigenes Passwort ändern |
 
@@ -92,6 +100,8 @@ Stille-Dauer; Incidents lassen sich bestätigen):
 - Burst fehlgeschlagener Logins pro Quell-IP
 - Burst von Firewall-Ereignissen pro Quell-IP
 - Sensible auditd-Ereignisse (USER_CMD/USER_AUTH/USER_LOGIN/EXECVE, z. B. sudo)
+- Portscan-Verdacht (viele verschiedene Zielports pro IP im Zeitfenster)
+- DNS-Auffälligkeiten (lange Subdomains ≥60 Zeichen, hohe NXDOMAIN-Rate pro IP)
 - Burst von auditd-Fehlschlägen pro Programm
 
 Die App prüft jede Minute, de-dupliziert pro Regel+IP, speichert Incidents in
@@ -151,9 +161,13 @@ docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --d
 
 ## Versionshistorie
 
+- **0.3.0** — Weltkarte mit Länderfärbung + Live-Impulsen, IP-Dossier mit
+  automatisch aktualisierter GeoIP-DB, Status-Seite (Admin), neue Detektionen
+  (Portscan, DNS-Long-Subdomain, NXDOMAIN-Rate, Flow-Top-Talker) und
+  vollständige DE/EN-Oberfläche inkl. lokalisierter Mails. Sender unverändert.
 - **0.2.0** — Eigene Web-App statt Grafana, Scutarius-Themes, Rollen-Login,
   SMTP-Alarmierung; nur noch Docker (native Installation entfällt).
   Sender und Empfänger-Kette (rsyslog → Alloy → Loki → PostgreSQL) unverändert.
 - **0.1.0** — Erste Version mit Loki + Grafana, nativ und Docker.
 
-Status: v0.2.0
+Status: v0.3.0
