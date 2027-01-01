@@ -1218,10 +1218,13 @@
               tooltip: { show: false },
               polyline: false,
               effect: {
-                show: true, period: 5, trailLength: 0.35, symbolSize: 15,
-                symbol: "path://M12,0 L-6,-7 L-9,-3 L-4,0 L-9,3 L-6,7 Z"
+                show: true, period: 5, trailLength: 0.35, symbolSize: 17, color: "#ff2d2d",
+                // Path points up (-y): ECharts rotates the symbol relative to
+                // the flight direction, so an up-pointing tip ends up aimed
+                // at the target instead of 90 degrees off.
+                symbol: "path://M0,-13 L4,-5 L8,6 L3,4 L0,6 L-3,4 L-8,6 L-4,-5 Z"
               },
-              lineStyle: { width: 1.4, curveness: 0.35, opacity: 0.6, color: p.muted },
+              lineStyle: { width: 1.4, curveness: 0.35, opacity: 0.65, color: "#ff2d2d" },
               data: this.wmRockets || []
             },
             {
@@ -1297,15 +1300,14 @@
         if (!target || target.lon === null || target.lon === undefined ||
             imp.lon === null || imp.lon === undefined ||
             imp.lat === null || imp.lat === undefined) return;
-        var p = this.palette();
-        var c = imp.source === "suricata" ? p.danger : p.warning;
+        var c = "#ff2d2d";
         var id = imp.ts_ns + "-" + imp.src_ip + "-rocket";
         if (this.wmRockets.some(function (r) { return r.id === id; })) return;
         this.wmRockets.push({
           id: id,
           name: imp.src_ip || "",
           coords: [[imp.lon, imp.lat], [target.lon, target.lat]],
-          lineStyle: { color: c, width: 1.6, curveness: 0.35, opacity: 0.85, shadowBlur: 6, shadowColor: c }
+          lineStyle: { color: c, width: 1.6, curveness: 0.35, opacity: 0.9, shadowBlur: 10, shadowColor: c }
         });
         while (this.wmRockets.length > 20) {
           var old = this.wmRockets.shift();
