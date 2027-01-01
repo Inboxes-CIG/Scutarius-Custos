@@ -1204,6 +1204,7 @@
             },
             {
               id: "wm-impacts", type: "effectScatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 2,
+              animation: false,
               data: this.wmImpacts.map(function (i) {
                 var c = i.kind === "suricata" ? p.danger : p.warning;
                 return { name: i.name, value: i.value, itemStyle: { color: c, shadowBlur: 10, shadowColor: c } };
@@ -1218,6 +1219,7 @@
               // the target, then dissolves from the source end (see
               // tickRockets). Data is a slice of the sampled curve.
               id: "wm-rockets", type: "lines", coordinateSystem: "geo", geoIndex: 0, zlevel: 3,
+              animation: false,
               silent: true,
               tooltip: { show: false },
               polyline: true,
@@ -1334,10 +1336,12 @@
         return out;
       },
       tickRockets: function () {
-        // Phase 1 (0..45%): line grows from source to target.
-        // Phase 2 (45..100%): line dissolves from the source end.
+        // Phase 1 (0..50%): line grows from the source toward the target
+        // (own location). The leading end reaches the target first.
+        // Phase 2 (50..100%): the tail (source end) retracts toward the
+        // target as well, so the line collapses into the own location.
         var now = Date.now();
-        var growEnd = 0.45;
+        var growEnd = 0.5;
         var alive = [];
         for (var k = 0; k < this.wmRockets.length; k++) {
           var r = this.wmRockets[k];
