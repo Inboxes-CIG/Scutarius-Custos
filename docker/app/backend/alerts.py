@@ -256,7 +256,8 @@ def _portscan_breaches(rule, window_s) -> list:
                               limit=5000, direction="backward")
     per_src = {}
     for entry in series:
-        fields = entry.get("metric", {})
+        # Log query results carry labels under "stream" (metric queries use "metric").
+        fields = entry.get("stream") or entry.get("metric", {})
         src_ip = fields.get("src_ip", "")
         dest_port = fields.get("dest_port", "")
         if not src_ip:
