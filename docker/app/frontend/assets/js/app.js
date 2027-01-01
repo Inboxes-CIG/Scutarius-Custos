@@ -1199,8 +1199,8 @@
                 var c = i.kind === "suricata" ? p.danger : p.warning;
                 return { name: i.name, value: i.value, itemStyle: { color: c, shadowBlur: 10, shadowColor: c } };
               }),
-              symbolSize: 11,
-              rippleEffect: { brushType: "stroke", scale: 3.4 },
+              symbolSize: 13,
+              rippleEffect: { brushType: "stroke", scale: 4.2 },
               itemStyle: { color: impactColor, shadowBlur: 10, shadowColor: impactColor },
               tooltip: { show: false }
             }
@@ -1269,7 +1269,7 @@
           name: [imp.city, imp.country || imp.country_code].filter(Boolean).join(", ") || imp.src_ip,
           value: [imp.lon, imp.lat]
         });
-        while (this.wmImpacts.length > 40) {
+        while (this.wmImpacts.length > 60) {
           var old = this.wmImpacts.shift();
           if (this.wmImpactTimers[old.id]) { clearTimeout(this.wmImpactTimers[old.id]); delete this.wmImpactTimers[old.id]; }
         }
@@ -1279,7 +1279,7 @@
           self.wmImpacts = self.wmImpacts.filter(function (i) { return i.id !== id; });
           delete self.wmImpactTimers[id];
           self.updateImpactsChart();
-        }, 6500);
+        }, 20000);
       },
       pollLive: async function () {
         if (!this.wmLive) return;
@@ -1298,7 +1298,7 @@
         this.pollLive();
         this.wmTimer = setInterval(function () {
           if (!document.hidden) self.pollLive();
-        }, 5000);
+        }, 3000);
       },
       stopLive: function (reload) {
         this.wmLive = false;
