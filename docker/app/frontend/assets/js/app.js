@@ -138,6 +138,8 @@
       "wm.live.off": "Live starten",
       "wm.note": "Events: {total} · lokal/privat: {private} · ohne Geo-Treffer: {unlocated}",
       "wm.truncated": " (Anzeige auf die neuesten 10.000 Events begrenzt)",
+      "wm.home": "Eigene Position",
+      "wm.rockets": "Raketen: Live-Events fliegen von der Quelle zu deiner Position (häufigste öffentliche Ziel-IP, GeoIP).",
       "ip.title": "IP-Dossier",
       "ip.sub": "Alle Ereignisse zu dieser Adresse — letzte 7 Tage in Loki, plus Archiv-Zähler.",
       "ip.noip": "Keine IP angegeben — Dossier über einen Link aus einer Liste öffnen.",
@@ -420,6 +422,8 @@
       "wm.live.off": "Start live",
       "wm.note": "Events: {total} · local/private: {private} · no geo match: {unlocated}",
       "wm.truncated": " (display limited to the newest 10,000 events)",
+      "wm.home": "Own location",
+      "wm.rockets": "Rockets: live events fly from their source to your location (most frequent public destination IP, GeoIP).",
       "ip.title": "IP Dossier",
       "ip.sub": "All events for this address — last 7 days in Loki, plus archive counters.",
       "ip.noip": "No IP given — open a dossier from a link in a list.",
@@ -677,6 +681,8 @@
         wmSince: 0,
         wmImpacts: [],
         wmImpactTimers: {},
+        wmRockets: [],
+        wmRocketTimers: {},
         worldData: { note: "" },
         worldOvNote: "",
         dossier: { ip: "", geo: null, ptr: null, counts_7d: {}, top_ports: { firewall: [], suricata: [] }, signatures: [], auth: { users: [] }, archive: {}, hosts: [], timeline: [], first_seen: null, last_seen: null },
@@ -1146,6 +1152,8 @@
           };
         });
         var impactColor = this.wmSource === "suricata" ? p.danger : p.warning;
+        var target = data.target || null;
+        var homeName = this.t("wm.home") + (target ? ": " + [target.city, target.country].filter(Boolean).join(", ") : "");
         return {
           tooltip: {
             trigger: "item",
@@ -1203,6 +1211,26 @@
               rippleEffect: { brushType: "stroke", scale: 4.2 },
               itemStyle: { color: impactColor, shadowBlur: 10, shadowColor: impactColor },
               tooltip: { show: false }
+            },
+            {
+              id: "wm-rockets", type: "lines", coordinateSystem: "geo", geoIndex: 0, zlevel: 3,
+              silent: true,
+              tooltip: { show: false },
+              polyline: false,
+              effect: {
+                show: true, period: 5, trailLength: 0.35, symbolSize: 15,
+                symbol: "path://M12,0 L-6,-7 L-9,-3 L-4,0 L-9,3 L-6,7 Z"
+              },
+              lineStyle: { width: 1.4, curveness: 0.35, opacity: 0.6, color: p.muted },
+              data: this.wmRockets || []
+            },
+            {
+              id: "wm-home", type: "scatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 4,
+              data: target ? [{ name: homeName, value: [target.lon, target.lat] }] : [],
+              symbol: "pin",
+              symbolSize: 22,
+              itemStyle: { color: p.accent, shadowBlur: 8, shadowColor: p.accent },
+              emphasis: { scale: 1.3 }
             }
           ]
         };
@@ -1257,7 +1285,60 @@
           var c = i.kind === "suricata" ? p.danger : p.warning;
           return { name: i.name, value: i.value, itemStyle: { color: c, shadowBlur: 10, shadowColor: c } };
         });
-        chart.setOption({ series: [{}, {}, { id: "wm-impacts", data: data }] });
+        chart.setOption({
+          series: [
+            { id: "wm-impacts", data: data },
+            { id: "wm-rockets", data: this.wmRockets || [] }
+          ]
+        });
+      },
+      spawnRocket: function (imp) {
+        var target = (this.worldData || {}).target;
+        if (!target || target.lon === null || target.lon === undefined ||
+            imp.lon === null || imp.lon === undefined ||
+            imp.lat === null || imp.lat === undefined) return;
+        var p = this.palette();
+        var c = imp.source === "suricata" ? p.danger : p.warning;
+        var id = imp.ts_ns + "-" + imp.src_ip + "-rocket";
+        if (this.wmRockets.some(function (r) { return r.id === id; })) return;
+        this.wmRockets.push({
+          id: id,
+          name: imp.src_ip || "",
+          coords: [[imp.lon, imp.lat], [target.lon, target.lat]],
+          lineStyle: { color: c, width: 1.6, curveness: 0.35, opacity: 0.85, shadowBlur: 6, shadowColor: c }
+        });
+        while (this.wmRockets.length > 20) {
+          var old = this.wmRockets.shift();
+          if (this.wmRocketTimers[old.id]) { clearTimeout(this.wmRocketTimers[old.id]); delete this.wmRocketTimers[old.id]; }
+        }
+        var self = this;
+        this.wmRocketTimers[id] = setTimeout(function () {
+          self.wmRockets = self.wmRockets.filter(function (r) { return r.id !== id; });
+          delete self.wmRocketTimers[id];
+          self.flashHome(imp.source, target);
+          self.updateImpactsChart();
+        }, 5200);
+        this.updateImpactsChart();
+      },
+      flashHome: function (kind, target) {
+        var id = "home-" + impId();
+        function impId() { return Date.now() + "-" + Math.floor(Math.random() * 1e9); }
+        this.wmImpacts.push({
+          id: id,
+          kind: kind || "firewall",
+          name: this.t("wm.home"),
+          value: [target.lon, target.lat]
+        });
+        while (this.wmImpacts.length > 60) {
+          var old = this.wmImpacts.shift();
+          if (this.wmImpactTimers[old.id]) { clearTimeout(this.wmImpactTimers[old.id]); delete this.wmImpactTimers[old.id]; }
+        }
+        var self = this;
+        this.wmImpactTimers[id] = setTimeout(function () {
+          self.wmImpacts = self.wmImpacts.filter(function (i) { return i.id !== id; });
+          delete self.wmImpactTimers[id];
+          self.updateImpactsChart();
+        }, 2500);
       },
       addImpact: function (imp) {
         var id = imp.ts_ns + "-" + imp.src_ip;
@@ -1274,6 +1355,7 @@
           if (this.wmImpactTimers[old.id]) { clearTimeout(this.wmImpactTimers[old.id]); delete this.wmImpactTimers[old.id]; }
         }
         this.updateImpactsChart();
+        this.spawnRocket(imp);
         var self = this;
         this.wmImpactTimers[id] = setTimeout(function () {
           self.wmImpacts = self.wmImpacts.filter(function (i) { return i.id !== id; });
@@ -1303,9 +1385,13 @@
       stopLive: function (reload) {
         this.wmLive = false;
         if (this.wmTimer) { clearInterval(this.wmTimer); this.wmTimer = null; }
-        Object.keys(this.wmImpactTimers).forEach(function (k) { clearTimeout(this.wmImpactTimers[k]); });
+        var self = this;
+        Object.keys(this.wmImpactTimers).forEach(function (k) { clearTimeout(self.wmImpactTimers[k]); });
         this.wmImpactTimers = {};
         this.wmImpacts = [];
+        Object.keys(this.wmRocketTimers).forEach(function (k) { clearTimeout(self.wmRocketTimers[k]); });
+        this.wmRocketTimers = {};
+        this.wmRockets = [];
         this.updateImpactsChart();
       },
       toggleLive: function () {

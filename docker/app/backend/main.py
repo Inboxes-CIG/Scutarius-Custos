@@ -1015,6 +1015,7 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
             "unlocated_count": fw.get("unlocated_count", 0) + su.get("unlocated_count", 0),
             "countries": countries,
             "points": sorted(points_map.values(), key=lambda p: p["count"], reverse=True)[:300],
+            "target": fw.get("target") or su.get("target"),
             "generated_at": int(time.time() * 1000),
         }
         _world_cache[cache_key] = (time.time(), payload)
@@ -1026,10 +1027,15 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
         events, next_before = build_events(source="firewall", range_s=range_s, limit=5000)
     countries = {}
     points_map = {}
+    dest_counts = {}
     private_count = 0
     unlocated = 0
     for ev in events:
-        ip = (ev.get("fields") or {}).get("src_ip", "")
+        fields = ev.get("fields") or {}
+        dest_ip = fields.get("dest_ip", "")
+        if dest_ip:
+            dest_counts[dest_ip] = dest_counts.get(dest_ip, 0) + 1
+        ip = fields.get("src_ip", "")
         if not ip:
             continue
         geo = geoip.lookup(ip)
@@ -1057,6 +1063,22 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
                                    "city": geo.get("city")}
             points_map[key]["count"] += 1
     points = sorted(points_map.values(), key=lambda p: p["count"], reverse=True)[:300]
+    # Own location for rocket targets: most frequent public dest_ip (the
+    # sensor's WAN address that inbound traffic is aimed at), geolocated.
+    target = None
+    for dip, _cnt in sorted(dest_counts.items(), key=lambda kv: -kv[1]):
+        geo = geoip.lookup(dip)
+        if geo.get("private") or not geo.get("found"):
+            continue
+        lat, lon = geo.get("latitude"), geo.get("longitude")
+        if lat is None or lon is None:
+            continue
+        try:
+            target = {"ip": dip, "lon": float(lon), "lat": float(lat),
+                      "city": geo.get("city"), "country": geo.get("country_name")}
+        except (TypeError, ValueError):
+            continue
+        break
     payload = {
         "source": source,
         "range": loki.range_label(range_s),
@@ -1066,6 +1088,7 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
         "unlocated_count": unlocated,
         "countries": countries,
         "points": points,
+        "target": target,
         "generated_at": int(time.time() * 1000),
     }
     _world_cache[cache_key] = (time.time(), payload)

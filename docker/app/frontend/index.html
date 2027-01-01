@@ -390,6 +390,7 @@
           <div class="card mb">
             <div id="wm-map" class="chart" style="height:520px"></div>
             <div class="small faint mt" v-if="worldData.note">{{ worldData.note }}</div>
+            <div class="small faint mt" v-if="worldData.target">{{ t('wm.rockets') }}</div>
           </div>
         </section>
 
@@ -860,6 +861,6 @@
 
 <script src="/assets/vendor/vue.global.prod.js"></script>
 <script src="/assets/vendor/echarts.min.js"></script>
-<script src="/assets/js/app.js?v=0.3.7"></script>
+<script src="/assets/js/app.js?v=0.3.8"></script>
 </body>
 </html>
