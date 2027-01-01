@@ -93,7 +93,11 @@ fi
 TARGET_COMMIT=$(git rev-parse "${TARGET}^{commit}" 2>/dev/null) || { echo "ERROR: tag $TARGET not found locally" >&2; exit 1; }
 
 AVAILABLE=0
-[ "$TARGET_COMMIT" != "$OLD_HEAD" ] && AVAILABLE=1
+LOWEST=$(printf '%s\n%s\n' "$TARGET" "$CURRENT_TAG" | sort -V | head -n 1)
+if [ "$TARGET" != "$LOWEST" ]; then AVAILABLE=1; fi
+# An explicitly requested tag always counts as a target (allows downgrades).
+[ -n "$TAG" ] && [ "$TARGET" != "$CURRENT_TAG" ] && AVAILABLE=1
+[ "$TARGET_COMMIT" = "$OLD_HEAD" ] && AVAILABLE=0
 
 echo "Scutarius Custos updater"
 echo "  current: ${CURRENT_TAG} (${OLD_HEAD:0:8})"
@@ -118,7 +122,7 @@ if [ -n "$CHANGES" ]; then
 fi
 
 if [ "$AVAILABLE" = "0" ]; then
-  echo "Already at ${TARGET} — nothing to do."
+  echo "No update needed: ${CURRENT_TAG} is the newest release (HEAD may be ahead of it on main)."
   write_status "$TARGET" false "$CURRENT_TAG" "ok" "already current" || true
   exit 0
 fi
