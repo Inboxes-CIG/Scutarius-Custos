@@ -1119,23 +1119,27 @@
             left: 12, bottom: 8, itemWidth: 14, itemHeight: 10,
             calculable: false
           },
+          geo: {
+            map: "custOS-world",
+            roam: interactive,
+            itemStyle: { areaColor: p.surface2, borderColor: p.border, borderWidth: 0.6 },
+            emphasis: { label: { show: false }, itemStyle: { areaColor: p.accent } },
+            select: { disabled: true }
+          },
           series: [
             {
-              id: "wm-map", type: "map", map: "custOS-world", roam: interactive,
-              itemStyle: { areaColor: p.surface2, borderColor: p.border, borderWidth: 0.6 },
-              emphasis: { label: { show: false }, itemStyle: { areaColor: p.accent } },
-              select: { disabled: true },
+              id: "wm-map", type: "map", geoIndex: 0,
               data: mapData
             },
             {
-              id: "wm-points", type: "scatter", coordinateSystem: "geo", zlevel: 1,
+              id: "wm-points", type: "scatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 1,
               data: points,
               symbolSize: function (val) { return Math.min(16, 4 + Math.sqrt(val[2] || 1) * 1.4); },
               itemStyle: { color: p.accent, opacity: 0.75 },
               emphasis: { scale: 1.4 }
             },
             {
-              id: "wm-impacts", type: "effectScatter", coordinateSystem: "geo", zlevel: 2,
+              id: "wm-impacts", type: "effectScatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 2,
               data: this.wmImpacts.map(function (i) { return { name: i.name, value: i.value }; }),
               symbolSize: 11,
               rippleEffect: { brushType: "stroke", scale: 3.4 },
