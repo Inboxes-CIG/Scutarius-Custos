@@ -87,8 +87,8 @@
       "ov.topalertsrc": "Top Alert-Quell-IPs",
       "ov.topfwsrc": "Top blockierte IPs (Firewall)",
       "ov.latest": "Neueste Suricata-Alerts",
-      "ov.world.title": "Weltkarte — geblockte Pakete",
-      "ov.world.sub": "Firewall, letzte 24 Stunden / 7 Tage",
+      "ov.world.title": "Weltkarte — Herkunftsländer",
+      "ov.world.sub": "Firewall + Suricata, letzte 24 Stunden / 7 Tage",
       "su.title": "Suricata",
       "su.sub": "IDS-Alerts und Protokoll-Ereignisse (DNS/HTTP/TLS) — letzte {range}.",
       "su.kpi": "Alerts im Zeitraum",
@@ -133,6 +133,7 @@
       "wm.sub": "Herkunft geblockter Pakete und IDS-Alerts — Flächen nach Häufigkeit, Punkte nach Stadt. Live startet per Button.",
       "wm.source.fw": "Firewall-Blocks",
       "wm.source.su": "Suricata-Alerts",
+      "wm.source.both": "Beides",
       "wm.live.on": "LIVE AN",
       "wm.live.off": "Live starten",
       "wm.note": "Events: {total} · lokal/privat: {private} · ohne Geo-Treffer: {unlocated}",
@@ -368,8 +369,8 @@
       "ov.topalertsrc": "Top alert source IPs",
       "ov.topfwsrc": "Top blocked IPs (firewall)",
       "ov.latest": "Latest Suricata alerts",
-      "ov.world.title": "World map — blocked packets",
-      "ov.world.sub": "firewall, last 24 hours / 7 days",
+      "ov.world.title": "World map — origin countries",
+      "ov.world.sub": "firewall + Suricata, last 24 hours / 7 days",
       "su.title": "Suricata",
       "su.sub": "IDS alerts and protocol events (DNS/HTTP/TLS) — last {range}.",
       "su.kpi": "Alerts in range",
@@ -414,6 +415,7 @@
       "wm.sub": "Origins of blocked packets and IDS alerts — areas by frequency, points by city. Live starts via button.",
       "wm.source.fw": "Firewall blocks",
       "wm.source.su": "Suricata alerts",
+      "wm.source.both": "Both",
       "wm.live.on": "LIVE ON",
       "wm.live.off": "Start live",
       "wm.note": "Events: {total} · local/private: {private} · no geo match: {unlocated}",
@@ -668,7 +670,7 @@
         newUser: { username: "", display_name: "", password: "", role: "viewer" },
         pwForm: { old_password: "", new_password: "" },
         selectedEvent: null,
-        wmSource: "firewall",
+        wmSource: "both",
         wmRange: "7d",
         wmLive: false,
         wmTimer: null,
@@ -1174,7 +1176,10 @@
             },
             {
               id: "wm-impacts", type: "effectScatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 2,
-              data: this.wmImpacts.map(function (i) { return { name: i.name, value: i.value }; }),
+              data: this.wmImpacts.map(function (i) {
+                var c = i.kind === "suricata" ? p.danger : p.warning;
+                return { name: i.name, value: i.value, itemStyle: { color: c, shadowBlur: 10, shadowColor: c } };
+              }),
               symbolSize: 11,
               rippleEffect: { brushType: "stroke", scale: 3.4 },
               itemStyle: { color: impactColor, shadowBlur: 10, shadowColor: impactColor },
@@ -1192,7 +1197,7 @@
         var self = this;
         try {
           await this.ensureWorldRegistered();
-          var data = await this.api("/api/worldmap?source=firewall&range=" + encodeURIComponent(this.ovRange));
+          var data = await this.api("/api/worldmap?source=both&range=" + encodeURIComponent(this.ovRange));
           this.worldOvNote = this.t("wm.note", {
             total: this.fmtNum(data.total_events),
             private: this.fmtNum(data.private_count),
@@ -1228,7 +1233,11 @@
       updateImpactsChart: function () {
         var chart = charts["wm-map"];
         if (!chart) return;
-        var data = this.wmImpacts.map(function (i) { return { name: i.name, value: i.value }; });
+        var p = this.palette();
+        var data = this.wmImpacts.map(function (i) {
+          var c = i.kind === "suricata" ? p.danger : p.warning;
+          return { name: i.name, value: i.value, itemStyle: { color: c, shadowBlur: 10, shadowColor: c } };
+        });
         chart.setOption({ series: [{}, {}, { id: "wm-impacts", data: data }] });
       },
       addImpact: function (imp) {
@@ -1237,6 +1246,7 @@
         if (exists) return;
         this.wmImpacts.push({
           id: id,
+          kind: imp.source || "firewall",
           name: [imp.city, imp.country || imp.country_code].filter(Boolean).join(", ") || imp.src_ip,
           value: [imp.lon, imp.lat]
         });

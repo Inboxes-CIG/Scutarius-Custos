@@ -988,6 +988,35 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
     cached = _world_cache.get(cache_key)
     if cached and time.time() - cached[0] < 60:
         return cached[1]
+    if source == "both":
+        fw = _worldmap_payload("firewall", range_s)
+        su = _worldmap_payload("suricata", range_s)
+        countries = {}
+        for part in (fw, su):
+            for code, count in (part.get("countries") or {}).items():
+                countries[code] = countries.get(code, 0) + count
+        points_map = {}
+        for part in (fw, su):
+            for pt in part.get("points") or []:
+                key = (pt.get("lon"), pt.get("lat"))
+                slot = points_map.get(key)
+                if slot is None:
+                    points_map[key] = dict(pt)
+                else:
+                    slot["count"] += pt.get("count", 0)
+        payload = {
+            "source": "both",
+            "range": fw.get("range"),
+            "truncated": bool(fw.get("truncated") or su.get("truncated")),
+            "total_events": fw.get("total_events", 0) + su.get("total_events", 0),
+            "private_count": fw.get("private_count", 0) + su.get("private_count", 0),
+            "unlocated_count": fw.get("unlocated_count", 0) + su.get("unlocated_count", 0),
+            "countries": countries,
+            "points": sorted(points_map.values(), key=lambda p: p["count"], reverse=True)[:300],
+            "generated_at": int(time.time() * 1000),
+        }
+        _world_cache[cache_key] = (time.time(), payload)
+        return payload
     if source == "suricata":
         events, next_before = build_events(source="suricata", range_s=range_s,
                                            eve_type="alert", limit=5000)
@@ -1044,30 +1073,38 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
 @app.get("/api/worldmap")
 def worldmap(source: str = Query("firewall"), range: str = Query("7d"),
              _user: dict = Depends(get_current_user)):
-    if source not in ("firewall", "suricata"):
+    if source not in ("firewall", "suricata", "both"):
         raise HTTPException(status_code=400,
-                            detail=tr("Quelle muss firewall oder suricata sein",
-                                      "Source must be firewall or suricata"))
+                            detail=tr("Quelle muss firewall, suricata oder both sein",
+                                      "Source must be firewall, suricata or both"))
     return _worldmap_payload(source, loki.parse_range(range))
 
 
 @app.get("/api/worldmap/live")
 def worldmap_live(source: str = Query("firewall"), since: int = Query(0),
                   _user: dict = Depends(get_current_user)):
-    if source not in ("firewall", "suricata"):
+    if source not in ("firewall", "suricata", "both"):
         raise HTTPException(status_code=400,
-                            detail=tr("Quelle muss firewall oder suricata sein",
-                                      "Source must be firewall or suricata"))
+                            detail=tr("Quelle muss firewall, suricata oder both sein",
+                                      "Source must be firewall, suricata or both"))
     end = now_ns()
     start = int(since) if since else end - 60 * 1_000_000_000
-    selector = '{job="firewall"}' if source == "firewall" else '{job="suricata", eve_type="alert"}'
-    try:
-        result = loki.query_range(selector, start, end, limit=500, direction="forward")
-    except loki.LokiError as exc:
-        raise loki_fail(exc) from exc
+    selectors = []
+    if source in ("firewall", "both"):
+        selectors.append('{job="firewall"}')
+    if source in ("suricata", "both"):
+        selectors.append('{job="suricata", eve_type="alert"}')
     impacts = []
     next_since = start
-    for ev in flatten_events(result):
+    all_events = []
+    try:
+        for selector in selectors:
+            result = loki.query_range(selector, start, end, limit=500, direction="forward")
+            all_events.extend(flatten_events(result))
+    except loki.LokiError as exc:
+        raise loki_fail(exc) from exc
+    all_events.sort(key=lambda e: e["ts_ns"])
+    for ev in all_events:
         if ev["ts_ns"] > next_since:
             next_since = ev["ts_ns"]
         if ev["ts_ns"] <= start and since:
@@ -1087,6 +1124,7 @@ def worldmap_live(source: str = Query("firewall"), since: int = Query(0),
             continue
         impacts.append({
             "ts": ev["ts"], "ts_ns": ev["ts_ns"], "src_ip": ip,
+            "source": ev.get("source", ""),
             "country_code": geo.get("country_code"),
             "country": geo.get("country_name"), "city": geo.get("city"),
             "lon": lon_f, "lat": lat_f,
