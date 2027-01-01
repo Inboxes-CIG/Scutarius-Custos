@@ -74,6 +74,22 @@ DDL = [
         ON alert_incidents (status, first_seen DESC)
     """,
     """
+    CREATE TABLE IF NOT EXISTS app_update_status (
+        id INTEGER PRIMARY KEY,
+        current_version TEXT NOT NULL DEFAULT '',
+        latest_version TEXT,
+        update_available BOOLEAN NOT NULL DEFAULT FALSE,
+        release_url TEXT NOT NULL DEFAULT '',
+        published_at TIMESTAMPTZ,
+        checked_at TIMESTAMPTZ,
+        error TEXT NOT NULL DEFAULT '',
+        installed_version TEXT,
+        updater_last_run TIMESTAMPTZ,
+        updater_status TEXT NOT NULL DEFAULT '',
+        updater_message TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS rollup_runs (
         id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         day DATE NOT NULL,

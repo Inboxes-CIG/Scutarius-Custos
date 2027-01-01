@@ -283,6 +283,15 @@
       "modal.searchsrc": "Alle Events dieser Quell-IP",
       "modal.searchdst": "Ziel-IP suchen",
       "chart.nodata": "Keine Daten",
+      "upd.badge": "{version} verfügbar",
+      "upd.title": "Updates",
+      "upd.current": "Installierte Version",
+      "upd.latest": "Neueste Version",
+      "upd.available": "Update verfügbar",
+      "upd.checked": "Letzte Prüfung",
+      "upd.error": "Fehler bei der Prüfung",
+      "upd.updater": "Updater-Status",
+      "upd.hint": "Auf dem Host ausführen (Repository-Verzeichnis):",
       "notice.rule_saved": "Regel „{name}“ gespeichert.",
       "notice.silenced": "Regel für {hours} h stummgeschaltet.",
       "notice.unsilenced": "Stummschaltung aufgehoben.",
@@ -555,6 +564,15 @@
       "modal.searchsrc": "All events for this source IP",
       "modal.searchdst": "Search destination IP",
       "chart.nodata": "No data",
+      "upd.badge": "{version} available",
+      "upd.title": "Updates",
+      "upd.current": "Installed version",
+      "upd.latest": "Latest version",
+      "upd.available": "Update available",
+      "upd.checked": "Last checked",
+      "upd.error": "Check error",
+      "upd.updater": "Updater status",
+      "upd.hint": "Run on the host (repository directory):",
       "notice.rule_saved": "Rule “{name}” saved.",
       "notice.silenced": "Rule silenced for {hours} h.",
       "notice.unsilenced": "Silence lifted.",
@@ -643,6 +661,7 @@
         incidents: [],
         smtpStatus: { configured: false, host: "", port: 0, from: "", to: [] },
         alTab: "incidents",
+        updateInfo: { update_available: false, latest_version: "", release_url: "" },
         testMailBusy: false,
         testMailMsg: "",
         users: [],
@@ -1505,6 +1524,7 @@
           this.parseRoute();
           await this.loadPage();
           this.refreshOpenIncidents();
+          this.loadUpdateStatus();
         } catch (e) {
           this.loginError = e.message || "Login failed";
         } finally {
@@ -1524,6 +1544,16 @@
             this.incidents.filter(function (i) { return i.status !== "open"; }));
           this.ov.open_incidents = (all.incidents || []).length;
         } catch (e) { /* badge is best-effort */ }
+      },
+      loadUpdateStatus: async function () {
+        try { this.updateInfo = await this.api("/api/update/status"); } catch (e) { /* badge is best-effort */ }
+      },
+      updaterText: function () {
+        var u = this.statusData.update;
+        if (!u || !u.updater_last_run) return "—";
+        var txt = (u.updater_status || "") + " · " + this.fmtTsIso(u.updater_last_run);
+        if (u.updater_message) txt += " — " + u.updater_message;
+        return txt;
       },
       loadMe: async function () {
         try {
@@ -1574,6 +1604,7 @@
       if (ok) {
         await this.loadPage();
         this.refreshOpenIncidents();
+        this.loadUpdateStatus();
       }
     }
   });

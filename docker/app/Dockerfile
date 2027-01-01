@@ -3,8 +3,11 @@
 # so the image is a plain Python runtime (works fully offline in the LAN).
 FROM python:3.13-slim
 
+# Version comes from the release tag (build arg set by update.sh / compose);
+# the app itself only displays it and compares it against GitHub releases.
+ARG CUSTOS_VERSION=0.3.0
 ENV PYTHONUNBUFFERED=1 \
-    CUSTOS_VERSION=0.3.0
+    CUSTOS_VERSION=${CUSTOS_VERSION}
 
 WORKDIR /app
 

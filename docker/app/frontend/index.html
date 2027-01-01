@@ -68,7 +68,7 @@
           <div>
             <div class="brand-name">Scutarius Custos</div>
             <div class="brand-sub">{{ t('app.subtitleShort') }}</div>
-            <div class="brand-version">{{ version }}</div>
+            <div class="brand-version">{{ version }}<a v-if="updateInfo.update_available && updateInfo.release_url" :href="updateInfo.release_url" target="_blank" rel="noopener" class="badge badge-warning" style="margin-left:6px;text-decoration:none">{{ t('upd.badge', { version: updateInfo.latest_version }) }}</a></div>
           </div>
         </div>
         <nav class="nav">
@@ -701,6 +701,17 @@
               <div class="card"><div class="kpi-value">{{ statusData.version }}</div><div class="kpi-label">{{ t('st.version') }}</div></div>
             </div>
             <div class="grid grid-2 mb">
+              <div class="card mb" v-if="statusData.update">
+                <h3>{{ t('upd.title') }}</h3>
+                <table class="kv-table" style="margin-bottom:0">
+                  <tr><td>{{ t('upd.current') }}</td><td class="mono">{{ statusData.update.current_version }}</td></tr>
+                  <tr><td>{{ t('upd.latest') }}</td><td class="mono">{{ statusData.update.latest_version || '—' }} <span v-if="statusData.update.update_available" class="badge badge-warning">{{ t('upd.available') }}</span></td></tr>
+                  <tr><td>{{ t('upd.checked') }}</td><td>{{ fmtTsIso(statusData.update.checked_at) }}</td></tr>
+                  <tr v-if="statusData.update.error"><td>{{ t('upd.error') }}</td><td class="small" style="color:var(--ds-warning)">{{ statusData.update.error }}</td></tr>
+                  <tr><td>{{ t('upd.updater') }}</td><td>{{ updaterText() }}</td></tr>
+                </table>
+                <div class="small faint mt">{{ t('upd.hint') }} <code>./update.sh</code></div>
+              </div>
               <div class="card">
                 <h3>{{ t('st.receiverfiles') }}</h3>
                 <table class="tbl">
@@ -848,6 +859,6 @@
 
 <script src="/assets/vendor/vue.global.prod.js"></script>
 <script src="/assets/vendor/echarts.min.js"></script>
-<script src="/assets/js/app.js?v=0.3.3"></script>
+<script src="/assets/js/app.js?v=0.3.4"></script>
 </body>
 </html>

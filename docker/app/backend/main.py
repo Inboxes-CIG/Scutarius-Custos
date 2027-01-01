@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import alerts, auth, db, geoip, loki
+from . import alerts, auth, db, geoip, loki, update_check
 
 VERSION = os.environ.get("CUSTOS_VERSION", "0.2.0-dev")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -79,6 +79,7 @@ async def lifespan(_app: FastAPI):
     thread = threading.Thread(target=alerts.run_forever, daemon=True, name="alerts")
     thread.start()
     geoip.start_updater()
+    update_check.start_checker()
     yield
 
 
@@ -1093,6 +1094,45 @@ def worldmap_live(source: str = Query("firewall"), since: int = Query(0),
     return {"impacts": impacts, "next_since": next_since, "server_now": end}
 
 
+def _update_status_dict() -> dict:
+    data = {
+        "enabled": update_check.enabled(),
+        "current_version": VERSION,
+        "latest_version": None,
+        "update_available": False,
+        "release_url": "",
+        "published_at": None,
+        "checked_at": None,
+        "error": "",
+        "installed_version": None,
+        "updater_last_run": None,
+        "updater_status": "",
+        "updater_message": "",
+    }
+    try:
+        with db.connect() as conn:
+            with db.cursor(conn) as cur:
+                cur.execute("SELECT * FROM app_update_status WHERE id = 1")
+                row = cur.fetchone()
+        if row:
+            for key in ("current_version", "latest_version", "update_available",
+                        "release_url", "error", "installed_version",
+                        "updater_status", "updater_message"):
+                if row.get(key) is not None:
+                    data[key] = row[key]
+            for key in ("published_at", "checked_at", "updater_last_run"):
+                if row.get(key) is not None:
+                    data[key] = row[key].isoformat()
+    except Exception:
+        pass
+    return data
+
+
+@app.get("/api/update/status")
+def update_status_endpoint(_user: dict = Depends(get_current_user)):
+    return _update_status_dict()
+
+
 @app.get("/api/status")
 def status_page(_user: dict = Depends(require_admin)):
     remote_dir = os.environ.get("CUSTOS_REMOTE_DIR", "/var/log/remote")
@@ -1176,6 +1216,7 @@ def status_page(_user: dict = Depends(require_admin)):
             "host": s["host"], "port": s["port"], "from": s["from"], "to": s["to"],
         },
         "open_incidents": open_incidents,
+        "update": _update_status_dict(),
     }
 
 

@@ -130,6 +130,25 @@ docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --d
 docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --days 7   # Backfill
 ```
 
+## Updates
+
+Die App prüft täglich die GitHub-Releases und zeigt in der Sidebar ein Badge,
+wenn eine neuere Version verfügbar ist (Details auf der Status-Seite).
+Aktualisiert wird hostseitig mit dem mitgelieferten Skript — Container
+aktualisieren sich nie selbst:
+
+```bash
+cd /opt/scutarius-custos
+./update.sh --check   # nur prüfen (Exit-Code 2 = Update verfügbar)
+./update.sh           # Changelog ansehen, bestätigen, aktualisieren (mit Rollback bei Fehlschlag)
+./update.sh --yes --tag v0.4.0
+```
+
+Der Updater sichert die alten Images als `:rollback-<Zeitstempel>`, baut den
+Stack mit der neuen Version neu und fährt bei fehlgeschlagener
+Health-Prüfung automatisch zurück. Mit `CUSTOS_UPDATE_CHECK=off` in der
+`.env` ist die Anzeige-Prüfung deaktiviert (Offline-Betrieb).
+
 ## Betrieb & Wartung
 
 - **Dienste:** `receiver`, `alloy`, `loki`, `postgres`, `rollup`, `app`
