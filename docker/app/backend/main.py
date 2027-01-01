@@ -624,10 +624,19 @@ def archive(days: int = Query(365, ge=0, le=3650),
                 cur.execute(sql, params)
                 return cur.fetchall()
 
-    def clean(rows, value_key="value"):
-        return [{"day": r["day"].isoformat() if hasattr(r["day"], "isoformat") else str(r["day"]),
-                 **{k: (float(v) if isinstance(v, (int, float)) else v) for k, v in r.items()
-                    if k != "day"}} for r in rows]
+    def clean(rows):
+        out = []
+        for r in rows:
+            item = {}
+            if "day" in r and r["day"] is not None:
+                day = r["day"]
+                item["day"] = day.isoformat() if hasattr(day, "isoformat") else str(day)
+            for k, v in r.items():
+                if k == "day":
+                    continue
+                item[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            out.append(item)
+        return out
 
     alerts_daily = clean(series(
         f"SELECT day, COALESCE(SUM(event_count),0) AS value "
