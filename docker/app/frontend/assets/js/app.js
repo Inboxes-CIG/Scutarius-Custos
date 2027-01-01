@@ -145,7 +145,12 @@
         charts[id] = window.echarts.init(el);
         return charts[id];
       },
-      lineChart: function (id, series, nameFn) {
+      rangeWindow: function (r) {
+        var secs = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800 }[r] || 86400;
+        var now = Date.now();
+        return { min: now - secs * 1000, max: now };
+      },
+      lineChart: function (id, series, nameFn, win) {
         var chart = this.getChart(id);
         if (!chart) return;
         var p = this.palette();
@@ -168,7 +173,7 @@
           tooltip: { trigger: "axis", axisPointer: { type: "line" } },
           legend: { type: "scroll", bottom: 0, textStyle: { color: p.muted, fontSize: 11 } },
           grid: { left: 6, right: 12, top: 22, bottom: 26, containLabel: true },
-          xAxis: { type: "time", axisLabel: { color: p.faint, fontSize: 11 }, splitLine: { show: false } },
+          xAxis: Object.assign({ type: "time", axisLabel: { color: p.faint, fontSize: 11 }, splitLine: { show: false } }, win ? { min: win.min, max: win.max } : {}),
           yAxis: { type: "value", minInterval: 1, axisLabel: { color: p.faint, fontSize: 11 }, splitLine: { lineStyle: { color: p.border, type: "dashed", opacity: 0.5 } } },
           series: echartsSeries
         }, true);
@@ -374,8 +379,8 @@
           self.ov = Object.assign(self.ov, data);
           self.version = self.version || "";
           self.$nextTick(function () {
-            self.lineChart("ov-severity", self.ov.severity_series, function (m) { return "Severity " + (m.severity || ""); });
-            self.lineChart("ov-eve", self.ov.eve_series, function (m) { return m.eve_type || ""; });
+            self.lineChart("ov-severity", self.ov.severity_series, function (m) { return "Severity " + (m.severity || ""); }, self.rangeWindow(self.ovRange));
+            self.lineChart("ov-eve", self.ov.eve_series, function (m) { return m.eve_type || ""; }, self.rangeWindow(self.ovRange));
             self.barChartH("ov-alert-src", self.ov.top_alert_src, function (m) { return m.src_ip || "—"; });
             self.barChartH("ov-fw-src", self.ov.top_firewall_src, function (m) { return m.src_ip || "—"; });
           });
@@ -391,10 +396,10 @@
             self.barChartH("su-category", self.su.category_top, function (m) { return m.category || "—"; });
             self.barChartH("su-signature", self.su.signature_top, function (m) { return m.signature || "—"; });
             self.barChartH("su-port", self.su.port_top, function (m) { return m.dest_port || "—"; });
-            self.lineChart("su-severity", self.su.severity_series, function (m) { return "Severity " + (m.severity || ""); });
+            self.lineChart("su-severity", self.su.severity_series, function (m) { return "Severity " + (m.severity || ""); }, self.rangeWindow(self.suRange));
             self.lineChart("su-eveproto", self.su.eve_proto_series, function (m) {
               return [m.eve_type, m.app_proto].filter(Boolean).join(" / ");
-            });
+            }, self.rangeWindow(self.suRange));
           });
         });
       },
@@ -404,7 +409,7 @@
           var data = await self.api("/api/firewall/stats?range=" + encodeURIComponent(self.fwRange));
           self.fw = Object.assign(self.fw, data);
           self.$nextTick(function () {
-            self.lineChart("fw-proto", self.fw.proto_series, function (m) { return m.proto || "—"; });
+            self.lineChart("fw-proto", self.fw.proto_series, function (m) { return m.proto || "—"; }, self.rangeWindow(self.fwRange));
             self.barChartH("fw-port", self.fw.port_top, function (m) { return m.dest_port || "—"; });
             self.barChartH("fw-src", self.fw.src_top, function (m) { return m.src_ip || "—"; });
             self.barChartH("fw-iface", self.fw.iface_top, function (m) { return m.in_iface || "—"; });
@@ -428,7 +433,7 @@
             ((self.au.failed_vs_accepted || {}).accepted || []).forEach(function (s) {
               combined.push({ metric: Object.assign({}, s.metric, { _kind: "Accepted" }), points: s.points });
             });
-            self.lineChart("au-vs", combined, function (m) { return m._kind + " · " + (m.service || ""); });
+            self.lineChart("au-vs", combined, function (m) { return m._kind + " · " + (m.service || ""); }, self.rangeWindow(self.auRange));
             self.barChartH("au-src", self.au.src_top, function (m) { return m.src_ip || "—"; });
             self.barChartH("au-user", self.au.user_top, function (m) { return m.username || "—"; });
             self.barChartH("au-service", self.au.service_top, function (m) { return m.service || "—"; });
@@ -498,7 +503,14 @@
                 points: (rows || []).map(function (r) { return [Date.parse(r.day + "T00:00:00"), r.value]; })
               }];
             }
-            self.lineChart("ar-alerts", dailySeries(self.arch.series.alerts, "Alerts"), function () { return "Alerts"; });
+            var arWin = null;
+            if ((self.arch.series.alerts || []).length) {
+              arWin = {
+                min: Date.parse(self.arch.series.alerts[0].day + "T00:00:00") - 86400000,
+                max: Date.now()
+              };
+            }
+            self.lineChart("ar-alerts", dailySeries(self.arch.series.alerts, "Alerts"), function () { return "Alerts"; }, arWin);
             var byType = {};
             (self.arch.series.events_by_type || []).forEach(function (r) {
               if (!byType[r.eve_type]) byType[r.eve_type] = [];
@@ -507,9 +519,9 @@
             var typeSeries = Object.keys(byType).map(function (t) {
               return { metric: { eve_type: t }, points: byType[t] };
             });
-            self.lineChart("ar-events", typeSeries, function (m) { return m.eve_type || ""; });
-            self.lineChart("ar-auth", dailySeries(self.arch.series.auth_failed, "Fehlversuche"), function () { return "Failed"; });
-            self.lineChart("ar-fw", dailySeries(self.arch.series.firewall, "Firewall"), function () { return "Firewall"; });
+            self.lineChart("ar-events", typeSeries, function (m) { return m.eve_type || ""; }, arWin);
+            self.lineChart("ar-auth", dailySeries(self.arch.series.auth_failed, "Fehlversuche"), function () { return "Failed"; }, arWin);
+            self.lineChart("ar-fw", dailySeries(self.arch.series.firewall, "Firewall"), function () { return "Firewall"; }, arWin);
           });
         });
       },
@@ -673,7 +685,7 @@
         self.parseRoute();
         if (self.user) self.loadPage();
       });
-      window.addEventListener("themechange", function () {
+      document.addEventListener("themechange", function () {
         self.syncThemeState();
         Object.keys(charts).forEach(function (id) { self.disposeChart(id); });
         if (self.user && self.route.page !== "search" && self.route.page !== "users") {

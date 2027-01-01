@@ -327,3 +327,4 @@ pre.raw {
 .mb { margin-bottom: 14px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
+.rules-table td, .rules-table th { padding-left: 6px; padding-right: 6px; }
