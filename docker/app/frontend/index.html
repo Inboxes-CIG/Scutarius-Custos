@@ -589,6 +589,12 @@
             </div>
             <button class="btn" @click="loadAlertsPage" :disabled="busy">{{ t('common.refresh') }}</button>
           </div>
+          <div class="tabs">
+            <button class="tab" :class="{ active: alTab === 'incidents' }" @click="alTab = 'incidents'">{{ t('al.tab.incidents') }}</button>
+            <button class="tab" :class="{ active: alTab === 'rules' }" @click="alTab = 'rules'">{{ t('al.tab.rules') }}</button>
+            <button class="tab" :class="{ active: alTab === 'email' }" @click="alTab = 'email'">{{ t('al.tab.email') }}</button>
+          </div>
+          <template v-if="alTab === 'email'">
           <div class="card mb">
             <h3>{{ t('al.smtp.title') }}</h3>
             <div v-if="smtpStatus.configured" class="small">
@@ -599,12 +605,23 @@
               <span class="badge badge-warning">{{ t('al.smtp.off') }}</span>
               <span class="muted">{{ t('al.smtp.hint') }}</span>
             </div>
+            <table class="kv-table mt" style="margin-bottom:0">
+              <tr><td>Host</td><td class="mono">{{ smtpStatus.host || '—' }}</td></tr>
+              <tr><td>{{ t('al.smtp.port') }}</td><td>{{ smtpStatus.port || '—' }}</td></tr>
+              <tr><td>From</td><td class="mono">{{ smtpStatus.from || '—' }}</td></tr>
+              <tr><td>To</td><td class="mono">{{ (smtpStatus.to || []).join(', ') || '—' }}</td></tr>
+              <tr><td>STARTTLS</td><td>{{ smtpStatus.starttls ? t('common.yes') : t('common.no') }}</td></tr>
+              <tr><td>{{ t('al.smtp.user') }}</td><td>{{ smtpStatus.username_set ? t('al.smtp.userset') : '—' }}</td></tr>
+            </table>
+            <div class="small faint mt">{{ t('al.smtp.note') }}</div>
             <div v-if="isAdmin" class="mt">
               <button class="btn btn-sm" @click="sendTestMail" :disabled="testMailBusy">{{ t('al.testmail') }}</button>
               <span v-if="testMailMsg" class="small muted">{{ testMailMsg }}</span>
             </div>
           </div>
+          </template>
 
+          <template v-if="alTab === 'rules'">
           <div class="section-title">{{ t('al.rules') }}</div>
           <div class="card mb" style="overflow-x:auto">
             <table class="tbl rules-table">
@@ -638,7 +655,9 @@
             </table>
             <div class="small faint mt">{{ t('al.viewernote') }}</div>
           </div>
+          </template>
 
+          <template v-if="alTab === 'incidents'">
           <div class="section-title">{{ t('al.incidents') }}</div>
           <div class="card" style="overflow-x:auto">
             <table class="tbl">
@@ -661,6 +680,7 @@
             </table>
             <div v-if="!incidents.length" class="muted small mt">{{ t('common.empty') }}</div>
           </div>
+          </template>
         </section>
 
         <!-- ======================= STATUS ======================= -->
@@ -828,6 +848,6 @@
 
 <script src="/assets/vendor/vue.global.prod.js"></script>
 <script src="/assets/vendor/echarts.min.js"></script>
-<script src="/assets/js/app.js?v=0.3.2"></script>
+<script src="/assets/js/app.js?v=0.3.3"></script>
 </body>
 </html>

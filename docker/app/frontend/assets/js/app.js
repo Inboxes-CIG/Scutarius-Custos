@@ -205,6 +205,13 @@
       "al.smtp.hint": "Alarme werden gespeichert, aber keine Mails versandt. Trage CUSTOS_SMTP_HOST/FROM/TO in der Docker-.env ein.",
       "al.testmail": "Testmail senden",
       "al.rules": "Regeln",
+      "al.tab.incidents": "Incidents",
+      "al.tab.rules": "Regeln",
+      "al.tab.email": "E-Mail (SMTP)",
+      "al.smtp.port": "Port",
+      "al.smtp.user": "Benutzername",
+      "al.smtp.userset": "gesetzt",
+      "al.smtp.note": "Werte aus der Docker-.env (CUSTOS_SMTP_*); zum Ändern .env anpassen und App neu starten.",
       "al.col.rule": "Regel",
       "al.col.active": "Aktiv",
       "al.col.threshold": "Schwelle",
@@ -470,6 +477,13 @@
       "al.smtp.hint": "Alerts are stored but no mails are sent. Set CUSTOS_SMTP_HOST/FROM/TO in docker/.env.",
       "al.testmail": "Send test mail",
       "al.rules": "Rules",
+      "al.tab.incidents": "Incidents",
+      "al.tab.rules": "Rules",
+      "al.tab.email": "E-Mail (SMTP)",
+      "al.smtp.port": "Port",
+      "al.smtp.user": "Username",
+      "al.smtp.userset": "set",
+      "al.smtp.note": "Values come from docker/.env (CUSTOS_SMTP_*); to change, edit .env and restart the app.",
       "al.col.rule": "Rule",
       "al.col.active": "Active",
       "al.col.threshold": "Threshold",
@@ -628,6 +642,7 @@
         alertRules: [],
         incidents: [],
         smtpStatus: { configured: false, host: "", port: 0, from: "", to: [] },
+        alTab: "incidents",
         testMailBusy: false,
         testMailMsg: "",
         users: [],
@@ -1370,6 +1385,8 @@
       },
       loadAlertsPage: async function () {
         var self = this;
+        var tabParam = this.route.params ? this.route.params.get("tab") : null;
+        if (tabParam && ["incidents", "rules", "email"].indexOf(tabParam) !== -1) this.alTab = tabParam;
         await this.withBusy(async function () {
           var results = await Promise.all([
             self.api("/api/alerts/rules"),
