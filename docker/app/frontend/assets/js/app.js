@@ -1104,6 +1104,7 @@
         var p = this.palette();
         // DB-IP country names -> ECharts world map names (only where they differ).
         var aliases = {
+          "The Netherlands": "Netherlands",
           "Democratic Republic of the Congo": "Dem. Rep. Congo",
           "Dominican Republic": "Dominican Rep.",
           "Central African Republic": "Central African Rep.",
