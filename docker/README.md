@@ -1,68 +1,76 @@
-# Scutarius Custos — Docker-Variante
+# Scutarius Custos — Docker-Variante (v0.2.0)
 
-Dieselbe Anwendung wie die native Installation (siehe [`../README.md`](../README.md)),
-aber als Docker-Compose-Stack statt systemd. Konfigurationen, Parser,
-Dashboards und Datenbankschema kommen aus denselben Dateien wie nativ
-(`../configs/`); nur die Endpunkte im Compose-Netz (`loki:3100`,
-`postgres:5432`) werden per Umgebungsvariable umgeschaltet.
+Docker-Compose-Stack: rsyslog-Receiver, Grafana Alloy, Loki, PostgreSQL,
+täglicher Rollup und die **eigene Web-App** (FastAPI + ECharts, Scutarius-Themes).
+Der **Sender auf dem Scutarius-Host ist unverändert** (in Scutarius als Option
+eingebaut, Snippet in `../configs/sender/`). Seit v0.2.0 gibt es keine
+Grafana-Instanz mehr und keinen nativen Installationsweg.
 
 ## Schnellstart
 
-Voraussetzung: Docker Engine + Compose v2 auf dem Receiver-Host.
+Voraussetzung: Docker Engine + Compose v2 auf dem Custos-Host.
 
 ```bash
 cd docker
 cp .env.example .env
-# In .env anpassen (LAN-IP des Hosts + starke Passwörter, z. B. openssl rand -hex 24):
-#   RECEIVER_BIND_IP / GRAFANA_BIND_IP = LAN-IP dieses Hosts
-#   GRAFANA_ADMIN_PASSWORD, CUSTOS_ROLLUP_PASSWORD = neu generieren
+# In .env anpassen:
+#   RECEIVER_BIND_IP / APP_BIND_IP = LAN-IP dieses Hosts
+#   CUSTOS_ADMIN_PASSWORD, CUSTOS_ROLLUP_PASSWORD, CUSTOS_SESSION_SECRET = neu generieren
+#     (openssl rand -hex 24 bzw. -hex 32)
+#   optional SMTP: CUSTOS_SMTP_* für Alarm-Mails
 docker compose up -d --build
 docker compose ps
 ```
 
-Danach Grafana öffnen: `http://<LAN-IP>:3000` (User `admin`).
+Danach die App öffnen: `http://<LAN-IP>:8080` — Login mit dem Bootstrap-Admin
+aus der `.env` (`CUSTOS_ADMIN_USER`/`CUSTOS_ADMIN_PASSWORD`), danach in der
+UI unter „Benutzer & Konto“ das Passwort ändern und ggf. weitere Benutzer
+(Admin/Viewer) anlegen.
 
-## Sender aktivieren
+## Sender
 
-Wie nativ: Das Snippet aus `../configs/sender/60-scutarius-to-custos.conf`
-auf dem Scutarius-Host einspielen, `CUSTOS_RECEIVER_IP` = LAN-IP des
-Docker-Hosts (Port `RSYSLOG_PORT`, Default 514):
-
-```bash
-sudo sed "s/CUSTOS_RECEIVER_IP/<LAN-IP-des-Docker-Hosts>/" \
-    ../configs/sender/60-scutarius-to-custos.conf \
-  | sudo tee /etc/rsyslog.d/60-scutarius-to-custos.conf
-sudo systemctl restart rsyslog    # auf dem SENDER
-```
+Unverändert: Der Scutarius-Sender schickt rsyslog per TCP/514 an diesen Host
+(`RECEIVER_BIND_IP:<RSYSLOG_PORT>`). Der Receiver schreibt je Quelle eine
+Datei (`/var/log/remote/<quelle>.log`, logrotate 7 Tage im Container),
+Alloy parst sie nach Loki. Am Sender ist für v0.2.0 nichts anzupassen —
+das Snippet in `../configs/sender/60-scutarius-to-custos.conf` beschreibt
+die eingebaute Option nur zur Referenz.
 
 ## Dienste
 
 | Service | Image | Zweck / Ports |
 |---|---|---|
-| `receiver` | selbst gebaut (`ubuntu:24.04` + rsyslog) | TCP/514 vom Sender → Volume `remote-logs` |
+| `receiver` | selbst gebaut (`ubuntu:24.04` + rsyslog + logrotate/cron) | TCP/514 vom Sender → Volume `remote-logs` |
 | `alloy` | `grafana/alloy:v1.9.2` | parst die Receiver-Dateien → Loki |
-| `loki` | `grafana/loki:3.4.2` | nur intern (`loki:3100`), kein Host-Port |
-| `postgres` | `postgres:17-alpine` | Archiv `scutarius_custos`, nur intern (`postgres:5432`) |
-| `grafana` | `grafana/grafana:12.1.0` | `${GRAFANA_BIND_IP}:3000` im LAN |
+| `loki` | `grafana/loki:3.4.2` | nur intern (`loki:3100`), kein Host-Port, 7 Tage Retention |
+| `postgres` | `postgres:17-alpine` | Archiv `scutarius_custos` + App-Daten (Benutzer, Alerts), nur intern |
+| `app` | selbst gebaut (`python:3.13-slim`, FastAPI) | Web-App auf `${APP_BIND_IP}:${APP_PORT}` (UI, API, Alert-Engine) |
 | `rollup` | selbst gebaut (`python:3.13-slim`) | täglicher Loki→PostgreSQL-Rollup um Mitternacht (`CUSTOS_TIMEZONE`) |
+| `mailpit` | `axllent/mailpit:latest` | **Profil `mailtest`:** lokale SMTP-Senke + Web-UI auf `127.0.0.1:${MAILPIT_UI_PORT}` |
 
-Alle Daten liegen in benannten Volumes (`loki-data`, `postgres-data`,
-`grafana-data`, `alloy-data`, `remote-logs`).
+Alle Daten liegen in benannten Volumes (`remote-logs`, `loki-data`,
+`alloy-data`, `postgres-data`).
 
-## Unterschiede zur nativen Variante
+## Alarm-Mails testen (Mailpit)
 
-- **Ein DB-User:** Container nutzen `custos_rollup` auch für Grafana
-  (nativ getrennt: Rollup schreibend, Grafana nur lesend).
-- **Empfangsdateien:** `0644` statt `0640`, damit Alloy als fremde UID
-  im gemeinsamen Volume lesen kann.
-- **Rollup-Takt:** Container-Loop schläft bis Mitternacht statt systemd-Timer.
-- Loki lauscht auf `0.0.0.0`, ist aber nur im Compose-Netz erreichbar
-  (kein `ports:`-Mapping) — wie nativ kein Zugriff von außen.
+```bash
+docker compose --profile mailtest up -d mailpit
+# In .env zusätzlich setzen:
+#   CUSTOS_SMTP_HOST=mailpit
+#   CUSTOS_SMTP_PORT=1025
+#   CUSTOS_SMTP_STARTTLS=false
+#   CUSTOS_SMTP_FROM=custos@example.local
+#   CUSTOS_SMTP_TO=admin@example.local
+docker compose up -d app
+# In der App: Alerts → „Testmail senden“, Postfach unter
+# http://127.0.0.1:<MAILPIT_UI_PORT> (Host) öffnen.
+docker compose --profile mailtest stop mailpit   # danach SMTP in .env wieder auf echt stellen
+```
 
 ## Betrieb
 
 ```bash
-docker compose logs -f loki alloy receiver     # Logs ansehen
+docker compose logs -f app alloy loki receiver       # Logs ansehen
 docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --dry-run
 docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --days 7   # Backfill
 docker compose pull && docker compose up -d --build   # Update
@@ -71,11 +79,28 @@ docker compose pull && docker compose up -d --build   # Update
 Backup: `docker compose exec postgres pg_dump -U custos_rollup scutarius_custos > backup.sql`
 plus die Volumes (v. a. `postgres-data`) und `docker/.env` (Secrets!).
 
+Hinweise:
+
+- Der Bootstrap-Admin wird nur angelegt, wenn noch keine Benutzer existieren.
+  Ein später geändertes `CUSTOS_ADMIN_PASSWORD` in der `.env` ändert das
+  bestehende Passwort **nicht** — Passwörter in der UI ändern.
+- `CUSTOS_SESSION_SECRET` nicht rotieren, sonst sind alle Nutzer abgemeldet.
+- Die App-Tabellen (`app_users`, `alert_rules`, `alert_incidents`) legt die
+  App beim Start selbst an; die Archiv-Tabellen (`daily_*`) kommen aus
+  `../configs/postgres/schema.sql` (Init-Skript beim ersten Start).
+
 ## Troubleshooting
 
-- `port is already allocated`: Host-Port 514/3000 belegt → `RSYSLOG_PORT`/
-  `GRAFANA_PORT` in `.env` anpassen oder Altprozess stoppen.
-- Keine Logs in Grafana: `docker compose logs receiver alloy` prüfen,
+- `port is already allocated`: Host-Port 514/8080 belegt → `RSYSLOG_PORT`/
+  `APP_PORT` in `.env` anpassen oder Altprozess stoppen.
+- Keine Logs in der App: `docker compose logs receiver alloy` prüfen,
   Sender-IP in `RECEIVER_BIND_IP` bzw. Host-Firewall (TCP/514 nur vom Sender).
+- Login schlägt fehl: Bootstrap-Admin wurde beim ersten Start aus der `.env`
+  angelegt — aktuelles Passwort ggf. in der `.env` zum Erstanlage-Zeitpunkt
+  prüfen; bei Verlust als Admin in die DB schauen (Passwort-Hash neu setzen
+  geht nur über den SQL-Weg) oder `app_users` leeren und App neu starten
+  (legt den Admin neu an).
+- Keine Alarm-Mails: App-Log und in der App unter „Alerts“ den SMTP-Status
+  prüfen; Testmail-Button gibt die SMTP-Fehlermeldung direkt zurück.
 - DB-Probleme: `docker compose logs postgres`; Schema wird beim ersten
   Start automatisch aus `../configs/postgres/schema.sql` angelegt.

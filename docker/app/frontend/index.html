@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scutarius Custos — Log Receiver &amp; Viewer</title>
+  <script src="/assets/js/theme.js"></script>
+  <link rel="stylesheet" href="/assets/css/themes.css">
+  <link rel="stylesheet" href="/assets/css/app.css">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<div id="app" v-cloak>
+
+  <!-- ======================= LOGIN ======================= -->
+  <div v-if="!user" class="login-wrap">
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-mark">C</span>
+        <div>
+          <div class="brand-name">Scutarius Custos</div>
+          <div class="brand-sub">Remote Log Receiver &amp; Viewer</div>
+        </div>
+      </div>
+      <div v-if="loginError" class="banner">{{ loginError }}</div>
+      <form class="login-form" @submit.prevent="doLogin">
+        <label class="field">Benutzername
+          <input type="text" v-model="loginForm.username" autocomplete="username" required>
+        </label>
+        <label class="field">Passwort
+          <input type="password" v-model="loginForm.password" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn-primary" type="submit" :disabled="loginBusy">
+          {{ loginBusy ? 'Anmelden …' : 'Anmelden' }}
+        </button>
+      </form>
+      <div class="login-theme-row">
+        <select v-model="theme.designDraft" @change="applyDesignSelect" aria-label="Design">
+          <option v-for="d in theme.designs" :key="d" :value="d">{{ designLabel(d) }}</option>
+        </select>
+        <button class="icon-btn" @click="toggleMode" :title="theme.mode === 'light' ? 'Zum Dunkelmodus wechseln' : 'Zum Hellmodus wechseln'" aria-label="Theme-Modus umschalten">
+          <span v-html="icon(theme.mode === 'light' ? 'moon' : 'sun')"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= SHELL ======================= -->
+  <template v-else>
+    <header class="mobile-topbar">
+      <div class="mobile-brand">
+        <span class="brand-mark">C</span>
+        <strong>Scutarius Custos</strong>
+      </div>
+      <button class="icon-btn" @click="navOpen = !navOpen" aria-label="Menü">
+        <span v-html="icon('menu')"></span>
+      </button>
+    </header>
+    <div v-if="navOpen" class="nav-scrim" @click="navOpen = false"></div>
+    <div class="shell">
+      <aside class="sidebar" :class="{ open: navOpen }" aria-label="Hauptnavigation">
+        <div class="brand">
+          <span class="brand-mark">C</span>
+          <div>
+            <div class="brand-name">Scutarius Custos</div>
+            <div class="brand-sub">Log Receiver &amp; Viewer</div>
+            <div class="brand-version">{{ version }}</div>
+          </div>
+        </div>
+        <nav class="nav">
+          <template v-for="section in navSections" :key="section.title">
+            <div class="nav-section">{{ section.title }}</div>
+            <a v-for="item in section.items" :key="item.page"
+               :href="'#/' + item.page" :class="{ active: route.page === item.page }"
+               @click="navOpen = false">
+              <span class="ico" v-html="icon(item.icon)"></span>
+              <span>{{ item.label }}</span>
+              <span v-if="item.page === 'alerts' && openIncidents > 0" class="nav-badge">{{ openIncidents }}</span>
+            </a>
+          </template>
+        </nav>
+        <div class="sidebar-foot">
+          <div class="theme-row">
+            <select v-model="theme.designDraft" @change="applyDesignSelect" aria-label="Design" title="Design">
+              <option v-for="d in theme.designs" :key="d" :value="d">{{ designLabel(d) }}</option>
+            </select>
+            <button class="icon-btn" @click="toggleMode" :title="theme.mode === 'light' ? 'Zum Dunkelmodus wechseln' : 'Zum Hellmodus wechseln'" aria-label="Theme-Modus umschalten">
+              <span v-html="icon(theme.mode === 'light' ? 'moon' : 'sun')"></span>
+            </button>
+          </div>
+          <div class="user-row">
+            <span class="avatar">{{ (user.username || '?').charAt(0).toUpperCase() }}</span>
+            <span style="flex:1;min-width:0">
+              <strong style="color:var(--ds-text)">{{ user.username }}</strong><br>
+              <span class="faint">{{ user.role === 'admin' ? 'Administrator' : 'Nur-Lese-Benutzer' }}</span>
+            </span>
+            <button class="btn btn-ghost btn-sm" @click="doLogout">Abmelden</button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div v-if="pageError" class="banner">{{ pageError }}</div>
+        <div v-if="pageNotice" class="banner banner-ok">{{ pageNotice }}</div>
+
+        <!-- ======================= OVERVIEW ======================= -->
+        <section v-if="route.page === 'overview'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Übersicht</h1>
+              <div class="page-sub">Was auf dem Scutarius-Sensor passiert — letzte {{ rangeText(ovRange) }}.</div>
+            </div>
+            <div class="filters">
+              <label class="field">Zeitraum
+                <select v-model="ovRange" @change="loadOverview">
+                  <option value="1h">Letzte Stunde</option>
+                  <option value="24h">Letzte 24 Stunden</option>
+                  <option value="7d">Letzte 7 Tage</option>
+                </select>
+              </label>
+              <button class="btn" @click="loadOverview" :disabled="busy">Aktualisieren</button>
+            </div>
+          </div>
+          <div class="grid grid-kpi mb">
+            <a class="card card-link" href="#/suricata">
+              <div class="kpi-value">{{ fmtNum(ov.kpis.suricata_alerts) }}</div>
+              <div class="kpi-label">Suricata-Alerts</div>
+            </a>
+            <a class="card card-link" href="#/firewall">
+              <div class="kpi-value">{{ fmtNum(ov.kpis.firewall) }}</div>
+              <div class="kpi-label">Firewall-Ereignisse</div>
+            </a>
+            <a class="card card-link" href="#/auth">
+              <div class="kpi-value">{{ fmtNum(ov.kpis.auth_failed) }}</div>
+              <div class="kpi-label">Fehlgeschlagene Logins</div>
+            </a>
+            <a class="card card-link" href="#/auth">
+              <div class="kpi-value">{{ fmtNum(ov.kpis.audit) }}</div>
+              <div class="kpi-label">Audit-Ereignisse</div>
+            </a>
+            <a class="card card-link" href="#/alerts">
+              <div class="kpi-value" :style="ov.open_incidents ? 'color:var(--ds-danger)' : ''">{{ fmtNum(ov.open_incidents) }}</div>
+              <div class="kpi-label">Offene Alarme</div>
+            </a>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Alerts nach Severity <span class="sub">— Ereignisse pro Intervall</span></h3><div id="ov-severity" class="chart"></div></div>
+            <div class="card"><h3>Suricata-Ereignistypen <span class="sub">— alert / dns / http / tls</span></h3><div id="ov-eve" class="chart"></div></div>
+            <div class="card"><h3>Top Alert-Quell-IPs</h3><div id="ov-alert-src" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Top blockierte IPs (Firewall)</h3><div id="ov-fw-src" class="chart chart-sm"></div></div>
+          </div>
+          <div class="card">
+            <h3>Neueste Suricata-Alerts</h3>
+            <div class="evt-list">
+              <div v-for="(ev, i) in ov.latest_alerts" :key="i" class="evt-row" @click="openEvent(ev)">
+                <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                <div class="evt-main">
+                  <div class="evt-title">{{ eventTitle(ev) }}</div>
+                  <div class="evt-sub">{{ eventSub(ev) }}</div>
+                </div>
+                <div class="evt-badges">
+                  <span v-if="ev.fields.severity" class="badge" :class="sevClass(ev.fields.severity)">Severity {{ ev.fields.severity }}</span>
+                  <button class="btn btn-sm" @click.stop="drilldown('suricata', { src_ip: ev.fields.src_ip })" v-if="ev.fields.src_ip">IP suchen</button>
+                </div>
+              </div>
+              <div v-if="!ov.latest_alerts.length" class="muted small">Keine Alerts in diesem Zeitraum.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= SURICATA ======================= -->
+        <section v-if="route.page === 'suricata'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Suricata</h1>
+              <div class="page-sub">IDS-Alerts und Protokoll-Ereignisse (DNS/HTTP/TLS) — letzte {{ rangeText(suRange) }}.</div>
+            </div>
+            <div class="filters">
+              <label class="field">Zeitraum
+                <select v-model="suRange" @change="loadSuricata">
+                  <option value="24h">Letzte 24 Stunden</option>
+                  <option value="7d">Letzte 7 Tage</option>
+                </select>
+              </label>
+              <button class="btn" @click="loadSuricata" :disabled="busy">Aktualisieren</button>
+            </div>
+          </div>
+          <div class="grid grid-kpi mb">
+            <div class="card"><div class="kpi-value">{{ fmtNum(su.total_alerts) }}</div><div class="kpi-label">Alerts im Zeitraum</div></div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Top Kategorien</h3><div id="su-category" class="chart"></div></div>
+            <div class="card"><h3>Top Signaturen</h3><div id="su-signature" class="chart"></div></div>
+            <div class="card"><h3>Alerts nach Severity</h3><div id="su-severity" class="chart"></div></div>
+            <div class="card"><h3>Top Ziel-Ports</h3><div id="su-port" class="chart chart-sm"></div></div>
+            <div class="card" style="grid-column:1/-1"><h3>Ereignisvolumen nach Typ und App-Protokoll</h3><div id="su-eveproto" class="chart"></div></div>
+          </div>
+          <div class="card mb">
+            <h3>DNS — neueste Anfragen</h3>
+            <div class="evt-list">
+              <div v-for="(ev, i) in su.recent.dns" :key="i" class="evt-row" @click="openEvent(ev)">
+                <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                <div class="evt-main"><div class="evt-title mono">{{ ev.fields.dns_query || '—' }}</div><div class="evt-sub">{{ ev.fields.src_ip }} → {{ ev.fields.dest_ip }}</div></div>
+              </div>
+              <div v-if="!su.recent.dns.length" class="muted small">Keine DNS-Ereignisse.</div>
+            </div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card">
+              <h3>HTTP — neueste Ereignisse</h3>
+              <div class="evt-list">
+                <div v-for="(ev, i) in su.recent.http" :key="i" class="evt-row" @click="openEvent(ev)">
+                  <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                  <div class="evt-main"><div class="evt-title mono">{{ ev.fields.http_host }}<span class="muted">{{ httpPath(ev) }}</span></div><div class="evt-sub">{{ ev.fields.src_ip }} → {{ ev.fields.dest_ip }}:{{ ev.fields.dest_port }}</div></div>
+                </div>
+                <div v-if="!su.recent.http.length" class="muted small">Keine HTTP-Ereignisse.</div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>TLS — neueste SNI</h3>
+              <div class="evt-list">
+                <div v-for="(ev, i) in su.recent.tls" :key="i" class="evt-row" @click="openEvent(ev)">
+                  <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                  <div class="evt-main"><div class="evt-title mono">{{ ev.fields.tls_sni || '—' }}</div><div class="evt-sub">{{ ev.fields.src_ip }} → {{ ev.fields.dest_ip }}:{{ ev.fields.dest_port }}</div></div>
+                </div>
+                <div v-if="!su.recent.tls.length" class="muted small">Keine TLS-Ereignisse.</div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Neueste Alerts</h3>
+            <div class="evt-list">
+              <div v-for="(ev, i) in su.alerts_recent" :key="i" class="evt-row" @click="openEvent(ev)">
+                <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                <div class="evt-main"><div class="evt-title">{{ eventTitle(ev) }}</div><div class="evt-sub">{{ eventSub(ev) }}</div></div>
+                <div class="evt-badges"><span v-if="ev.fields.severity" class="badge" :class="sevClass(ev.fields.severity)">S{{ ev.fields.severity }}</span></div>
+              </div>
+              <div v-if="!su.alerts_recent.length" class="muted small">Keine Alerts.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= FIREWALL ======================= -->
+        <section v-if="route.page === 'firewall'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Firewall</h1>
+              <div class="page-sub">nftables-/Firewall-Ereignisse vom Sensor — letzte {{ rangeText(fwRange) }}.</div>
+            </div>
+            <div class="filters">
+              <label class="field">Zeitraum
+                <select v-model="fwRange" @change="loadFirewall">
+                  <option value="24h">Letzte 24 Stunden</option>
+                  <option value="7d">Letzte 7 Tage</option>
+                </select>
+              </label>
+              <button class="btn" @click="loadFirewall" :disabled="busy">Aktualisieren</button>
+            </div>
+          </div>
+          <div class="grid grid-kpi mb">
+            <div class="card"><div class="kpi-value">{{ fmtNum(fw.total) }}</div><div class="kpi-label">Ereignisse im Zeitraum</div></div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Nach Protokoll</h3><div id="fw-proto" class="chart"></div></div>
+            <div class="card"><h3>Top Ziel-Ports</h3><div id="fw-port" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Top Quell-IPs</h3><div id="fw-src" class="chart"></div></div>
+            <div class="card"><h3>Top Eingangs-Interfaces</h3><div id="fw-iface" class="chart chart-sm"></div></div>
+          </div>
+          <div class="card">
+            <h3>Neueste Ereignisse</h3>
+            <div class="evt-list">
+              <div v-for="(ev, i) in fw.recent" :key="i" class="evt-row" @click="openEvent(ev)">
+                <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                <div class="evt-main"><div class="evt-title">{{ eventTitle(ev) }}</div><div class="evt-sub">{{ eventSub(ev) }}</div></div>
+                <div class="evt-badges"><button class="btn btn-sm" @click.stop="drilldown('firewall', { src_ip: ev.fields.src_ip })" v-if="ev.fields.src_ip">IP suchen</button></div>
+              </div>
+              <div v-if="!fw.recent.length" class="muted small">Keine Ereignisse.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= AUTH + AUDIT ======================= -->
+        <section v-if="route.page === 'auth'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Auth &amp; Audit</h1>
+              <div class="page-sub">Logins, sudo und auditd-Ereignisse — letzte {{ rangeText(auRange) }}.</div>
+            </div>
+            <div class="filters">
+              <label class="field">Zeitraum
+                <select v-model="auRange" @change="loadAuth">
+                  <option value="24h">Letzte 24 Stunden</option>
+                  <option value="7d">Letzte 7 Tage</option>
+                </select>
+              </label>
+              <button class="btn" @click="loadAuth" :disabled="busy">Aktualisieren</button>
+            </div>
+          </div>
+          <div class="grid grid-kpi mb">
+            <div class="card"><div class="kpi-value">{{ fmtNum(au.failed_total) }}</div><div class="kpi-label">Fehlgeschlagene Logins</div></div>
+            <div class="card"><div class="kpi-value">{{ fmtNum(au.accepted_total) }}</div><div class="kpi-label">Erfolgreiche Logins</div></div>
+            <div class="card"><div class="kpi-value">{{ fmtNum(ad.total) }}</div><div class="kpi-label">Audit-Ereignisse</div></div>
+          </div>
+          <div class="section-title">Authentifizierung</div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Fehlgeschlagen vs. erfolgreich <span class="sub">— nach Dienst</span></h3><div id="au-vs" class="chart"></div></div>
+            <div class="card"><h3>Top IPs mit Fehlversuchen</h3><div id="au-src" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Top betroffene Benutzer</h3><div id="au-user" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Nach Dienst</h3><div id="au-service" class="chart chart-sm"></div></div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card">
+              <h3>Neueste Auth-Ereignisse</h3>
+              <div class="evt-list">
+                <div v-for="(ev, i) in au.recent" :key="i" class="evt-row" @click="openEvent(ev)">
+                  <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                  <div class="evt-main"><div class="evt-title">{{ ev.fields.result ? (ev.fields.result + ' · ') : '' }}{{ ev.fields.username || ev.fields.service || 'auth' }}</div><div class="evt-sub truncate">{{ ev.line }}</div></div>
+                  <div class="evt-badges"><span v-if="ev.fields.result === 'Failed'" class="badge badge-danger">Failed</span><span v-else-if="ev.fields.result === 'Accepted'" class="badge badge-success">Accepted</span></div>
+                </div>
+                <div v-if="!au.recent.length" class="muted small">Keine Ereignisse.</div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>sudo-Aktivität</h3>
+              <div class="evt-list">
+                <div v-for="(ev, i) in au.sudo_recent" :key="i" class="evt-row" @click="openEvent(ev)">
+                  <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                  <div class="evt-main"><div class="evt-title mono">{{ ev.fields.username || 'sudo' }}</div><div class="evt-sub truncate">{{ ev.line }}</div></div>
+                </div>
+                <div v-if="!au.sudo_recent.length" class="muted small">Keine sudo-Ereignisse.</div>
+              </div>
+            </div>
+          </div>
+          <div class="section-title">Audit (auditd)</div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Top Typen</h3><div id="ad-type" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Fehler nach Programm</h3><div id="ad-fail-exe" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Top Benutzer</h3><div id="ad-user" class="chart chart-sm"></div></div>
+            <div class="card">
+              <h3>Neueste Fehlschläge</h3>
+              <div class="evt-list">
+                <div v-for="(ev, i) in ad.recent_failures" :key="i" class="evt-row" @click="openEvent(ev)">
+                  <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                  <div class="evt-main"><div class="evt-title mono">{{ ev.fields.audit_type }} · {{ ev.fields.exe || '' }}</div><div class="evt-sub truncate">{{ ev.line }}</div></div>
+                </div>
+                <div v-if="!ad.recent_failures.length" class="muted small">Keine Fehlschläge.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= SEARCH ======================= -->
+        <section v-if="route.page === 'search'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Ereignissuche</h1>
+              <div class="page-sub">Freie Suche über alle Quellen (letzte 7 Tage aus Loki), Drill-downs aus den Seiten landen hier.</div>
+            </div>
+          </div>
+          <div class="card mb">
+            <div class="filters">
+              <label class="field">Quelle
+                <select v-model="sf.source">
+                  <option value="all">Alle</option>
+                  <option value="suricata">Suricata</option>
+                  <option value="firewall">Firewall</option>
+                  <option value="auth">Auth</option>
+                  <option value="audit">Audit</option>
+                  <option value="misc">Sonstige</option>
+                </select>
+              </label>
+              <label class="field">Zeitraum
+                <select v-model="sf.range">
+                  <option value="1h">Letzte Stunde</option>
+                  <option value="24h">Letzte 24 Stunden</option>
+                  <option value="7d">Letzte 7 Tage</option>
+                </select>
+              </label>
+              <label class="field">Host <input type="text" v-model="sf.host" placeholder="Hostname"></label>
+              <label class="field" v-if="sf.source === 'suricata' || sf.source === 'all'">Eve-Typ
+                <select v-model="sf.eve_type">
+                  <option value="">alle</option><option value="alert">alert</option><option value="dns">dns</option><option value="http">http</option><option value="tls">tls</option><option value="flow">flow</option>
+                </select>
+              </label>
+              <label class="field" v-if="sf.source === 'suricata'">Severity <input type="text" v-model="sf.severity" placeholder="1–3"></label>
+              <label class="field" v-if="sf.source === 'suricata'">Kategorie <input type="text" v-model="sf.category" placeholder="Teilstring geht nicht — exakt oder über Volltext"></label>
+              <label class="field" v-if="sf.source === 'firewall'">Protokoll <input type="text" v-model="sf.proto" placeholder="TCP/UDP/ICMP"></label>
+              <label class="field" v-if="sf.source === 'auth'">Dienst
+                <select v-model="sf.service"><option value="">alle</option><option value="sshd">sshd</option><option value="sudo">sudo</option><option value="su">su</option></select>
+              </label>
+              <label class="field" v-if="sf.source === 'auth' || sf.source === 'audit'">Ergebnis
+                <select v-model="sf.result"><option value="">alle</option><option v-if="sf.source === 'auth'" value="Failed">Failed</option><option v-if="sf.source === 'auth'" value="Accepted">Accepted</option><option v-if="sf.source === 'audit'" value="success">success</option><option v-if="sf.source === 'audit'" value="fail">fail</option></select>
+              </label>
+              <label class="field" v-if="sf.source === 'auth' || sf.source === 'audit'">Benutzer <input type="text" v-model="sf.username"></label>
+              <label class="field" v-if="sf.source === 'audit'">Audit-Typ <input type="text" v-model="sf.audit_type" placeholder="USER_LOGIN …"></label>
+              <label class="field" v-if="sf.source === 'audit'">Audit-Key <input type="text" v-model="sf.audit_key"></label>
+              <label class="field" v-if="sf.source !== 'all'">Quell-IP <input type="text" v-model="sf.src_ip" class="mono"></label>
+              <label class="field" v-if="sf.source === 'suricata' || sf.source === 'firewall'">Ziel-IP <input type="text" v-model="sf.dest_ip" class="mono"></label>
+              <label class="field" v-if="sf.source === 'suricata' || sf.source === 'firewall'">Ziel-Port <input type="text" v-model="sf.dest_port"></label>
+              <label class="field" style="flex:1;min-width:220px">Volltext <input type="text" v-model="sf.q" placeholder="Text in der Zeile (z. B. Signatur, IP, Domain)"></label>
+              <button class="btn btn-primary" @click="runSearch(true)" :disabled="searchBusy">Suchen</button>
+              <button class="btn" @click="clearSearchFilters">Zurücksetzen</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Treffer <span class="sub" v-if="searchState.events.length">— {{ searchState.events.length }}</span></h3>
+            <div class="evt-list">
+              <div v-for="(ev, i) in searchState.events" :key="ev.ts_ns + '-' + i" class="evt-row" @click="openEvent(ev)">
+                <div class="evt-time">{{ fmtTs(ev.ts) }}</div>
+                <div class="evt-main">
+                  <div class="evt-title">{{ eventTitle(ev) }}</div>
+                  <div class="evt-sub">{{ eventSub(ev) }}</div>
+                </div>
+                <div class="evt-badges">
+                  <span class="badge">{{ sourceLabel(ev.source) }}</span>
+                  <span v-if="ev.fields.severity" class="badge" :class="sevClass(ev.fields.severity)">S{{ ev.fields.severity }}</span>
+                </div>
+              </div>
+              <div v-if="searchState.searched && !searchState.events.length" class="muted small">Keine Treffer für diese Filter.</div>
+              <div v-if="!searchState.searched" class="muted small">Filter setzen und „Suchen“ klicken.</div>
+            </div>
+            <div v-if="searchState.next_before" class="mt">
+              <button class="btn" @click="runSearch(false)" :disabled="searchBusy">Ältere Treffer laden</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= ARCHIVE ======================= -->
+        <section v-if="route.page === 'archive'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Archiv</h1>
+              <div class="page-sub">Unbefristete Tagesstatistiken aus PostgreSQL (Rohdaten selbst liegen nur 7 Tage in Loki).</div>
+            </div>
+            <div class="filters">
+              <label class="field">Zeitraum
+                <select v-model="arDays" @change="loadArchive">
+                  <option value="30">30 Tage</option>
+                  <option value="90">90 Tage</option>
+                  <option value="365" selected>1 Jahr</option>
+                  <option value="1095">3 Jahre</option>
+                  <option value="0">Gesamt</option>
+                </select>
+              </label>
+              <button class="btn" @click="loadArchive" :disabled="busy">Aktualisieren</button>
+            </div>
+          </div>
+          <div class="grid grid-2 mb">
+            <div class="card"><h3>Tägliche Suricata-Alerts</h3><div id="ar-alerts" class="chart"></div></div>
+            <div class="card"><h3>Suricata-Ereignisse nach Typ</h3><div id="ar-events" class="chart"></div></div>
+            <div class="card"><h3>Tägliche Auth-Fehlversuche</h3><div id="ar-auth" class="chart chart-sm"></div></div>
+            <div class="card"><h3>Tägliche Firewall-Ereignisse</h3><div id="ar-fw" class="chart chart-sm"></div></div>
+          </div>
+          <div class="grid grid-2">
+            <div class="card">
+              <h3>Top blockierte IPs</h3>
+              <table class="tbl">
+                <thead><tr><th>IP</th><th class="num">Events</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="(r, i) in arch.top_blocked" :key="i">
+                    <td class="mono">{{ r.src_ip }}</td><td class="num">{{ fmtNum(r.value) }}</td>
+                    <td class="num"><button class="btn btn-sm" @click="drilldown('firewall', { src_ip: r.src_ip })">Suchen</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card">
+              <h3>Top Alert-Signaturen</h3>
+              <table class="tbl">
+                <thead><tr><th>Signatur</th><th>Kategorie</th><th class="num">Alerts</th></tr></thead>
+                <tbody>
+                  <tr v-for="(r, i) in arch.top_signatures" :key="i">
+                    <td>{{ r.signature }}</td><td class="muted">{{ r.category }}</td><td class="num">{{ fmtNum(r.value) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ======================= ALERTS ======================= -->
+        <section v-if="route.page === 'alerts'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Alerts</h1>
+              <div class="page-sub">Regeln, Incidents und E-Mail-Benachrichtigung (SMTP).</div>
+            </div>
+            <button class="btn" @click="loadAlertsPage" :disabled="busy">Aktualisieren</button>
+          </div>
+          <div class="card mb">
+            <h3>E-Mail-Benachrichtigung</h3>
+            <div v-if="smtpStatus.configured" class="small">
+              <span class="badge badge-success">SMTP konfiguriert</span>
+              <span class="muted">{{ smtpStatus.host }}:{{ smtpStatus.port }} — von {{ smtpStatus.from }} an {{ smtpStatus.to.join(', ') }}</span>
+            </div>
+            <div v-else class="small">
+              <span class="badge badge-warning">SMTP nicht konfiguriert</span>
+              <span class="muted">Alarme werden gespeichert, aber keine Mails versandt. Trage <code>CUSTOS_SMTP_HOST/FROM/TO</code> in der Docker-.env ein.</span>
+            </div>
+            <div v-if="isAdmin" class="mt">
+              <button class="btn btn-sm" @click="sendTestMail" :disabled="testMailBusy">Testmail senden</button>
+              <span v-if="testMailMsg" class="small muted">{{ testMailMsg }}</span>
+            </div>
+          </div>
+
+          <div class="section-title">Regeln</div>
+          <div class="card mb" style="overflow-x:auto">
+            <table class="tbl">
+              <thead><tr><th>Regel</th><th>Aktiv</th><th>Schwelle</th><th>Fenster (Min.)</th><th v-if="isAdmin">Parameter</th><th>Stille bis</th><th v-if="isAdmin"></th></tr></thead>
+              <tbody>
+                <tr v-for="rule in alertRules" :key="rule.key">
+                  <td>
+                    <strong>{{ rule.name }}</strong><br>
+                    <span class="muted small">{{ rule.description }}</span><br>
+                    <span class="faint small mono">{{ rule.key }}</span>
+                  </td>
+                  <td>
+                    <label class="switch"><input type="checkbox" v-model="rule.enabled" :disabled="!isAdmin"><span class="track"></span></label>
+                  </td>
+                  <td><input type="number" v-model.number="rule.threshold" style="width:90px" :disabled="!isAdmin"></td>
+                  <td><input type="number" v-model.number="rule.window_minutes" style="width:90px" :disabled="!isAdmin"></td>
+                  <td v-if="isAdmin">
+                    <input v-if="rule.key === 'suricata_severity'" type="text" v-model="rule.params.severity" style="width:60px" title="Severity (1–3)">
+                    <span v-else class="faint small">—</span>
+                  </td>
+                  <td class="small">{{ fmtTsOrDash(rule.silenced_until) }}</td>
+                  <td v-if="isAdmin" class="nowrap">
+                    <button class="btn btn-sm" @click="saveRule(rule)">Speichern</button>
+                    <button class="btn btn-sm" @click="silenceRule(rule, 24)">24 h still</button>
+                    <button class="btn btn-sm btn-ghost" @click="silenceRule(rule, 0)" v-if="rule.silenced_until">Aufheben</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="small faint mt">Der Viewer kann Regeln nur ansehen. Änderungen und Bestätigungen sind Admin vorbehalten.</div>
+          </div>
+
+          <div class="section-title">Incidents</div>
+          <div class="card" style="overflow-x:auto">
+            <table class="tbl">
+              <thead><tr><th>Zeit</th><th>Titel</th><th class="num">Anzahl</th><th>Status</th><th>Benachrichtigt</th><th v-if="isAdmin"></th></tr></thead>
+              <tbody>
+                <tr v-for="inc in incidents" :key="inc.id">
+                  <td class="nowrap small">{{ fmtTsIso(inc.first_seen) }}</td>
+                  <td>{{ inc.title }}<div class="faint small mono">{{ inc.rule_key }} · {{ inc.dedupe_key }}</div></td>
+                  <td class="num">{{ inc.occurrence_count }}</td>
+                  <td>
+                    <span v-if="inc.status === 'open'" class="badge badge-danger">offen</span>
+                    <span v-else class="badge badge-success">bestätigt<span v-if="inc.acked_by"> von {{ inc.acked_by }}</span></span>
+                  </td>
+                  <td class="small">{{ inc.last_notified_at ? fmtTsIso(inc.last_notified_at) : '—' }}</td>
+                  <td v-if="isAdmin">
+                    <button v-if="inc.status === 'open'" class="btn btn-sm" @click="ackIncident(inc)">Bestätigen</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!incidents.length" class="muted small mt">Keine Incidents.</div>
+          </div>
+        </section>
+
+        <!-- ======================= USERS ======================= -->
+        <section v-if="route.page === 'users'">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Benutzer &amp; Konto</h1>
+              <div class="page-sub">Login-Konten mit Rollen (Admin / Nur-Lesen).</div>
+            </div>
+          </div>
+          <div class="card mb">
+            <h3>Eigenes Passwort ändern</h3>
+            <form class="inline-form" @submit.prevent="changeOwnPassword">
+              <label class="field">Aktuelles Passwort <input type="password" v-model="pwForm.old_password" required></label>
+              <label class="field">Neues Passwort <input type="password" v-model="pwForm.new_password" required></label>
+              <button class="btn" type="submit">Ändern</button>
+            </form>
+          </div>
+          <template v-if="isAdmin">
+            <div class="card mb">
+              <h3>Neuer Benutzer</h3>
+              <form class="inline-form" @submit.prevent="createUser">
+                <label class="field">Benutzername <input type="text" v-model="newUser.username" required></label>
+                <label class="field">Anzeigename <input type="text" v-model="newUser.display_name"></label>
+                <label class="field">Passwort <input type="password" v-model="newUser.password" required></label>
+                <label class="field">Rolle
+                  <select v-model="newUser.role"><option value="viewer">Nur-Lesen (Viewer)</option><option value="admin">Admin</option></select>
+                </label>
+                <button class="btn btn-primary" type="submit">Anlegen</button>
+              </form>
+            </div>
+            <div class="card" style="overflow-x:auto">
+              <h3>Benutzer</h3>
+              <table class="tbl">
+                <thead><tr><th>Benutzer</th><th>Name</th><th>Rolle</th><th>Aktiv</th><th>Letzter Login</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="u in users" :key="u.id">
+                    <td class="mono">{{ u.username }}</td>
+                    <td><input type="text" v-model="u.display_name" style="width:150px"></td>
+                    <td>
+                      <select v-model="u.role">
+                        <option value="viewer">Viewer</option><option value="admin">Admin</option>
+                      </select>
+                    </td>
+                    <td><label class="switch"><input type="checkbox" v-model="u.is_active"><span class="track"></span></label></td>
+                    <td class="small muted">{{ fmtTsIso(u.last_login_at) }}</td>
+                    <td class="nowrap">
+                      <button class="btn btn-sm" @click="saveUser(u)">Speichern</button>
+                      <button class="btn btn-sm btn-danger" @click="removeUser(u)" :disabled="u.id === user.id">Löschen</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <div v-else class="card"><span class="muted">Benutzerverwaltung ist nur für Admins verfügbar.</span></div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- ======================= EVENT DETAIL MODAL ======================= -->
+    <div v-if="selectedEvent" class="modal-scrim" @click.self="selectedEvent = null">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h2>{{ eventTitle(selectedEvent) }}</h2>
+          <button class="icon-btn" @click="selectedEvent = null" aria-label="Schließen"><span v-html="icon('x')"></span></button>
+        </div>
+        <div class="modal-body">
+          <table class="kv-table">
+            <tr><td>Zeit</td><td>{{ fmtTs(selectedEvent.ts) }}</td></tr>
+            <tr><td>Quelle</td><td>{{ sourceLabel(selectedEvent.source) }} <span class="faint mono">({{ selectedEvent.source }})</span></td></tr>
+            <tr v-for="(val, key) in sortedFields(selectedEvent)" :key="key">
+              <td class="mono">{{ key }}</td><td class="mono">{{ val }}</td>
+            </tr>
+          </table>
+          <div class="small muted mb">Rohzeile{{ prettyJson(selectedEvent.line) ? ' (JSON)' : '' }}:</div>
+          <pre class="raw">{{ prettyJson(selectedEvent.line) || selectedEvent.line }}</pre>
+          <div class="row mt" v-if="selectedEvent.fields.src_ip">
+            <button class="btn btn-sm" @click="drilldown(selectedEvent.source, { src_ip: selectedEvent.fields.src_ip }); selectedEvent = null">Alle Events dieser IP</button>
+            <button class="btn btn-sm" @click="drilldown(selectedEvent.source, { dest_ip: selectedEvent.fields.dest_ip }); selectedEvent = null" v-if="selectedEvent.fields.dest_ip">Ziel-IP suchen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script src="/assets/vendor/vue.global.prod.js"></script>
+<script src="/assets/vendor/echarts.min.js"></script>
+<script src="/assets/js/app.js"></script>
+</body>
+</html>

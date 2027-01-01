@@ -2,144 +2,158 @@
 
 **Remote Log Receiver & Viewer für [Scutarius](https://github.com/Inboxes-CIG/Scutarius)** —
 Lateinisch *custos* = Wächter: Der Wachposten neben dem Schildträger. Alle Logs
-des Scutarius-Sensors landen auf einem zentralen Ubuntu-26.04-Server, werden
-dort geparst, grafisch ausgewertet (Grafana/Loki) und nach 7 Tagen als
-unbefristete Tagesstatistiken ins Archiv (PostgreSQL) überführt.
+des Scutarius-Sensors landen auf einem zentralen Server, werden dort geparst,
+in der eigenen Web-App grafisch ausgewertet und nach 7 Tagen als unbefristete
+Tagesstatistiken ins Archiv (PostgreSQL) überführt.
+
+> **Version 0.2.0** ersetzt Grafana durch die eigene Web-App (FastAPI + ECharts,
+> Scutarius-Themes) und wird **nur noch als Docker-Compose-Stack** ausgeliefert.
+> Der **Sender auf dem Scutarius-Host bleibt unverändert** — er ist in Scutarius
+> als Option eingebaut und schickt weiterhin rsyslog über TCP/514 an den Receiver.
 
 ## Architektur
 
 ```text
-Scutarius-Host (Sender)                     Custos-Server (Ubuntu 26.04, nativ/systemd)
-───────────────────────                     ─────────────────────────────────────────
-/var/log/suricata/eve.json  (alert/dns/      rsyslog TCP/514  (nur Sender-IP erlaubt)
- http/tls) ─┐                                schreibt Dateien pro Host/Quelle:
-var/log/audit/audit.log     │  rsyslog        /var/log/remote/
-var/log/auth.log            ├─ TCP/514 ─────►   {suricata,firewall,audit,auth}.log
-var/log/kern.log (nftables) │  plain, LAN         │
-                            ┘                     ▼ Grafana Alloy (parst pro Quelle)
-                                              Loki (localhost:3100, Retention 7 Tage)
-                                                  │            │
-                                          Grafana (LAN:3000)   │ täglich 00:15
-                                          Dashboards            ▼ Rollup (Python)
-                                                        PostgreSQL scutarius_custos
-                                                        (Tagesstatistiken, ohne Ablauf)
+Scutarius-Host (Sender, unverändert)        Custos-Server (Docker-Compose)
+───────────────────────────────             ─────────────────────────────
+/var/log/suricata/eve.json  (alert/dns/     receiver (rsyslog TCP/514,
+ http/tls) ─┐                                nur Sender-IP per Host-Firewall)
+var/log/audit/audit.log     │  rsyslog      schreibt /var/log/remote/<quelle>.log
+var/log/auth.log            ├─ TCP/514 ───►      │
+var/log/kern.log (nftables) │  plain, LAN       ▼ Grafana Alloy (parst pro Quelle)
+                            ┘                   Loki (nur intern, Retention 7 Tage)
+                                            rollup (täglich) ──► PostgreSQL
+                                            app ◄── Loki-API + PostgreSQL
+                                            (eigene Web-App, Scutarius-Themes,
+                                             Rollen-Login, SMTP-Alarmierung)
 ```
 
-- **Rohdaten:** 7 Tage in Loki (Compactor-Retention `168h`), danach gelöscht.
-- **Statistiken:** tägliche Rollups (pro Kategorie/Signatur/IP/Port/User/…)
-  in PostgreSQL, **unbefristet**, über das Archiv-Dashboard in Grafana abgefragt.
-- **Transport:** rsyslog über TCP/514, plain — bewusst nur im vertrauten LAN
-  und auf die Sender-IP beschränkt (der Installer richtet eine UFW-Regel ein,
-  falls UFW aktiv ist). Der Sender puffert per Disk-Queue, wenn der Receiver
-  kurz nicht erreichbar ist.
+- **Rohdaten:** 7 Tage in Loki (Compactor-Retention `168h`), danach gelöscht; die
+  Empfangsdateien rotiert der Receiver per logrotate ebenfalls nach 7 Tagen.
+- **Statistiken:** tägliche Rollups (pro Kategorie/Signatur/IP/Port/User/…) in
+  PostgreSQL, **unbefristet**, in der App unter „Archiv“ ausgewertet.
+- **Transport:** rsyslog über TCP/514, plain — nur im vertrauten LAN, auf die
+  Sender-IP beschränkt (Host-Firewall/`RECEIVER_BIND_IP`). Der Sender puffert
+  per Disk-Queue, wenn der Receiver kurz nicht erreichbar ist.
 
-## Voraussetzungen
+## Installation (Docker)
 
-- Ubuntu-Server 26.04 (eine VM/ein kleiner Host genügt für Scutarius)
-- Einen Scutarius-Host mit rsyslog-Sendern (Snippet liegt bei, s. u.)
-- Netzwerk: Sender → Receiver TCP/514, Browser → Grafana TCP/3000
-
-## Docker-Variante
-
-Alternativ zur nativen Installation gibt es einen gleichwertigen
-Docker-Compose-Stack unter [`docker/`](docker/README.md) — dieselben
-Configs/Parser/Dashboards, keine systemd-Units. Schnellstart:
-
-```bash
-cd docker && cp .env.example .env   # LAN-IP + Passwörter setzen
-docker compose up -d --build
-```
-
-## Installation (Receiver, nativ)
+Voraussetzung: Docker Engine + Compose v2 auf dem Custos-Host.
 
 ```bash
 git clone https://github.com/Inboxes-CIG/Scutarius-Custos.git
-cd Scutarius-Custos
-sudo bash install.sh --sender-ip 192.168.1.20
+cd Scutarius-Custos/docker
+cp .env.example .env
+# In .env anpassen: LAN-IPs, starke Passwörter (openssl rand -hex 24/32),
+# CUSTOS_SESSION_SECRET, optional SMTP für Alarm-Mails.
+docker compose up -d --build
+docker compose ps
 ```
 
-Der Installer (nativ, ohne Docker) richtet ein: rsyslog-Receiver, Loki +
-Alloy (Binaries + systemd), Grafana (APT, nur Login, kein Anonym),
-PostgreSQL (Datenbank `scutarius_custos`, je ein User für Rollup und Grafana),
-das Rollup als systemd-Timer (täglich 00:15, Zeitzone `Europe/Berlin`) sowie
-alle Dashboards per Provisioning. Passwörter werden generiert bzw. abgefragt
-und unter `/etc/scutarius-custos/` (nur root lesbar) gespeichert.
+Danach die App öffnen: `http://<LAN-IP>:8080` (Bootstrap-Admin aus der `.env`,
+Passwort danach in der UI ändern). Der Sender auf dem Scutarius-Host ist
+bereits eingerichtet (Option in Scutarius selbst) bzw. zum Nachlesen als
+Snippet in `configs/sender/60-scutarius-to-custos.conf` hinterlegt — an der
+Sender-Konfiguration ändert sich für v0.2.0 nichts.
 
-## Sender auf dem Scutarius-Host aktivieren
+## Web-App
+
+Die Oberfläche ist eine eigene, deutschsprachige App im Scutarius-Design:
+Sidebar-Shell, Karten/Badges/Tabs und die fünf Scutarius-Designs
+(`ops`, `nightwatch`, `daylight`, `ironclad`, `terra`, je hell/dunkel) —
+Umschalter in der Sidebar, Auswahl wird im Browser gespeichert
+(`localStorage`, gleiche Keys wie Scutarius).
+
+Seiten:
+
+| Seite | Inhalt |
+|---|---|
+| Übersicht | Kennzahlen, Alerts nach Severity, eve-Typen, Top-Angreifer-/Block-IPs, neueste Alerts |
+| Suricata | Kategorien/Signaturen/Ports, DNS-/HTTP-/TLS-Explorer, Alert-Details |
+| Firewall | Ereignisse nach Protokoll, Top-Ports/IPs/Interfaces, neueste Events |
+| Auth & Audit | Fehlgeschlagene vs. erfolgreiche Logins, betroffene IPs/User, sudo, auditd nach Typ/Fehler |
+| Ereignissuche | Freie Suche über alle Quellen mit Filtern (IP, Port, Kategorie, User …) und Drill-downs aus allen Listen |
+| Archiv | Tages-Trends aus PostgreSQL (30 Tage bis gesamt), Top-Block-IPs/-Signaturen |
+| Alerts | Alarmregeln (Schwellen/Fenster einstellbar, stummschaltbar), Incidents bestätigen, SMTP-Status/Testmail |
+| Benutzer & Konto | Admin: Benutzer mit Rollen verwalten; alle: eigenes Passwort ändern |
+
+**Zugriff:** Login mit Rollen — *Admin* (alles inkl. Benutzer und Regeln) und
+*Viewer* (nur lesen). Sessions laufen als HttpOnly-Cookie, Passwörter werden
+gehasht in PostgreSQL gespeichert. Die App lauscht nur auf der in der `.env`
+gesetzten LAN-IP; Loki und PostgreSQL sind ohne Host-Port nur im
+Compose-Netz erreichbar.
+
+## Alarmierung (E-Mail/SMTP)
+
+Voreingestellte Regeln (in der UI einstellbar: Schwelle, Zeitfenster, an/aus,
+Stille-Dauer; Incidents lassen sich bestätigen):
+
+- Suricata-Alerts mit konfigurierter Severity (Standard 1) im Zeitfenster
+- Burst fehlgeschlagener Logins pro Quell-IP
+- Burst von Firewall-Ereignissen pro Quell-IP
+- Sensible auditd-Ereignisse (USER_CMD/USER_AUTH/USER_LOGIN/EXECVE, z. B. sudo)
+- Burst von auditd-Fehlschlägen pro Programm
+
+Die App prüft jede Minute, de-dupliziert pro Regel+IP, speichert Incidents in
+PostgreSQL und sendet Alarm-Mails über SMTP (`CUSTOS_SMTP_*` in der `.env`,
+optional). Ohne SMTP-Konfiguration werden Alarme nur in der App angezeigt.
+
+Zum Testen lässt sich eine lokale SMTP-Senke (Mailpit) mitstarten:
 
 ```bash
-sudo sed "s/CUSTOS_RECEIVER_IP/<LAN-IP-des-Receivers>/" \
-    configs/sender/60-scutarius-to-custos.conf \
-  | sudo tee /etc/rsyslog.d/60-scutarius-to-custos.conf
-sudo systemctl restart rsyslog
+cd docker
+docker compose --profile mailtest up -d mailpit
+# In .env setzen: CUSTOS_SMTP_HOST=mailpit, CUSTOS_SMTP_PORT=1025,
+# CUSTOS_SMTP_STARTTLS=false, CUSTOS_SMTP_FROM/APPS_FROM und CUSTOS_SMTP_TO
+docker compose up -d app
+# Postfach: http://127.0.0.1:<MAILPIT_UI_PORT> auf dem Host
 ```
-
-Das Snippet leitet per `imfile` weiter: Suricata `eve.json`
-(Alerts + DNS/HTTP/TLS), `audit.log`, `auth.log` und nftables-Zeilen aus
-`kern.log` (gefiltert auf das Scutarius-Präfix `SCT_`, ggf. in der Datei
-anpassen) — jeweils mit eigener Disk-Queue gegen Ausfälle.
 
 ## Prüfung nach der Installation
 
 ```bash
-curl -s http://127.0.0.1:3100/ready                       # Loki bereit?
-systemctl status loki alloy grafana-server rsyslog
-# Testlog vom Sender schicken und in Grafana (Scutarius Custos > Overview) prüfen
-sudo /usr/local/bin/scutarius-custos-rollup.py --dry-run   # Archiv-Zusammenfassung testen
-sudo /usr/local/bin/scutarius-custos-rollup.py --days 7    # letzte 7 Tage archivieren (Backfill)
-```
-
-## Dashboards
-
-Ordner **Scutarius Custos** in Grafana:
-
-| Dashboard | Inhalt |
-|---|---|
-| Overview | Zähler 24h, Alerts nach Severity, eve-Typen, Top-Angreifer-IPs, Top-Block-IPs, letzte Alerts |
-| Suricata | Alerts nach Kategorie/Signatur/Port, DNS/HTTP/TLS-Volumen, Detail-Logs |
-| Firewall / Auth / Audit | Block-Timeline & Ports, SSH-Fehlversuche (Failed vs. Accepted), sudo, auditd nach Typ/Ergebnis |
-| Archiv (Statistik) | Tages-Trends aus PostgreSQL (365 Tage +), Top-Block-IPs und -Signaturen über den gewählten Zeitraum |
-
-Nützliche LogQL-Beispiele:
-
-```logql
-{job="suricata",eve_type="alert"} | json | severity="1"
-topk(10, sum by (src_ip) (count_over_time({job="firewall"}[7d])))
-{job="auth"} |= "Failed password"
-{job="audit"} | result="fail"
+cd docker
+docker compose ps
+docker compose logs -f app          # App-Logs
+# Testlog vom Sender schicken und in der App (Übersicht) prüfen
+docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --dry-run
+docker compose exec rollup python3 /usr/local/bin/scutarius-custos-rollup.py --days 7   # Backfill
 ```
 
 ## Betrieb & Wartung
 
-- **Dienste:** `loki`, `alloy`, `grafana-server`, `rsyslog`, `postgresql`,
-  Timer `scutarius-custos-rollup.timer`. Konfigurationen liegen unter
-  `/etc/loki/`, `/etc/alloy/`, `/etc/rsyslog.d/`, `/etc/grafana/provisioning/`.
-- **Logs:** `journalctl -u loki -u alloy -f`; empfangene Rohdateien unter
-  `/var/log/remote/` (eine Datei pro Quelle, Logrotate: 7 Tage).
-- **Backup:** Konfigurationen + Secrets aus `/etc/scutarius-custos/`
-  (schützen wie Passwörter) und `pg_dump scutarius_custos`. Loki-Rohdaten
+- **Dienste:** `receiver`, `alloy`, `loki`, `postgres`, `rollup`, `app`
+  (optional `mailpit` per Profil). Konfigurationen liegen unter `configs/`
+  (rsyslog, Loki, Alloy, PostgreSQL-Schema).
+- **Logs:** `docker compose logs -f app alloy loki receiver`.
+- **Backup:** `docker/.env` (Secrets!) und
+  `docker compose exec postgres pg_dump -U custos_rollup scutarius_custos > backup.sql`
+  (enthält Archiv-Statistiken, Benutzer und Alarm-Incidents). Die Loki-Rohdaten
   brauchen kein Backup (7 Tage, danach Archiv-Statistik).
-- **Update:** Repo aktualisieren, `sudo bash install.sh --sender-ip …`
-  erneut ausführen (idempotent; Versions-Pins oben im Skript anpassbar).
-- **Aufbewahrung ändern:** Loki `retention_period` in `/etc/loki/loki.yaml`
-  (z. B. `336h` = 14 Tage) und danach `systemctl restart loki`.
+- **Update:** Repo aktualisieren, `docker compose pull && docker compose up -d --build`.
+- **Aufbewahrung ändern:** Loki `retention_period` in `configs/loki/loki.yaml`
+  (z. B. `336h` = 14 Tage) und danach `docker compose restart loki`.
 
 ## Sicherheitshinweise
 
-- TCP/514 ist **Plaintext** — niemals über WAN/VPN-fremde Netze routen;
-  Receiver-Firewall strikt auf die Sender-IP beschränken (Installer macht's).
-- Loki-HTTP (3100) und PostgreSQL (5432) lauschen nur auf localhost.
-  Lokis interner gRPC-Port (9096) lauscht dagegen auf allen Interfaces
-  (Single-Binary-Kommunikation) — per Firewall auf localhost beschränken
-  bzw. nicht aus dem LAN freigeben.
-- Grafana nur im LAN, Login Pflicht, anonymer Zugriff deaktiviert.
+- TCP/514 ist **Plaintext** — niemals über WAN/fremde Netze routen;
+  Receiver-Port strikt auf die Sender-IP beschränken (`RECEIVER_BIND_IP`).
+- Loki-HTTP (3100) und PostgreSQL (5432) haben keine Host-Ports und sind nur
+  im Compose-Netz erreichbar. Lokis interner gRPC-Port (9096) lauscht im
+  Container auf allen Interfaces — ebenfalls nur intern, nichts nach außen
+  publizieren.
+- Die App ist nur auf der LAN-IP erreichbar und erfordert einen Login
+  (Admin/Viewer); der Bootstrap-Admin wird nur beim ersten Start angelegt —
+  Passwort danach in der UI ändern.
+- SMTP-Zugangsdaten stehen nur in der (gitignorierten) `docker/.env`.
 - IPs und Felder mit hoher Kardinalität (src_ip, Signaturen, User) laufen als
   *Structured Metadata* in Loki, nicht als Index-Labels.
 
-## Roadmap
+## Versionshistorie
 
-- Phase 2: Grafana-Alerting (Telegram/Webhook/E-Mail) auf Basis der ersten
-  Woche Baseline-Daten (z. B. Severity-1-Alerts, SSH-Burst, neue Angreifer-IPs)
-- GeoIP-Anreicherung der Angreifer-IPs, Export der Archiv-Statistiken (CSV)
+- **0.2.0** — Eigene Web-App statt Grafana, Scutarius-Themes, Rollen-Login,
+  SMTP-Alarmierung; nur noch Docker (native Installation entfällt).
+  Sender und Empfänger-Kette (rsyslog → Alloy → Loki → PostgreSQL) unverändert.
+- **0.1.0** — Erste Version mit Loki + Grafana, nativ und Docker.
 
-Status: v0.1.0 – Receiver, Parser, Dashboards und Statistik-Archiv.
+Status: v0.2.0

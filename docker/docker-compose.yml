@@ -1,8 +1,7 @@
-# Scutarius Custos - Docker variant
+# Scutarius Custos — Docker stack (v0.2.0: own web app instead of Grafana)
 # Run from this directory:  cp .env.example .env && docker compose up -d --build
-# Same configs/dashboards/schema as the native install (see ../README.md);
-# only endpoints that differ inside a compose network are parameterized
-# via environment variables (see configs/loki/loki.yaml, configs/alloy/).
+# The sender on the Scutarius host is unchanged (see ../README.md): it keeps
+# forwarding syslog via TCP/514 to the receiver service below.
 
 name: scutarius-custos
 
@@ -68,24 +67,31 @@ services:
       timeout: 5s
       retries: 12
 
-  grafana:
-    image: grafana/grafana:12.1.0
+  app:
+    build:
+      context: ..
+      dockerfile: docker/app/Dockerfile
     restart: unless-stopped
     ports:
-      - "${GRAFANA_BIND_IP:-0.0.0.0}:${GRAFANA_PORT:-3000}:3000"
+      - "${APP_BIND_IP:-0.0.0.0}:${APP_PORT:-8080}:8080"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in docker/.env}"
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      # Docker variant uses the single custos_rollup DB user for Grafana too
-      # (read-only by convention); native install has a separate read-only user.
-      CUSTOS_ARCHIVE_GRAFANA_PASSWORD: "${CUSTOS_ROLLUP_PASSWORD:?Set CUSTOS_ROLLUP_PASSWORD in docker/.env}"
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
-      - ../configs/grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
-      - ../configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: scutarius_custos
+      PGUSER: custos_rollup
+      PGPASSWORD: "${CUSTOS_ROLLUP_PASSWORD:?Set CUSTOS_ROLLUP_PASSWORD in docker/.env}"
+      LOKI_URL: "http://loki:3100"
+      CUSTOS_SESSION_SECRET: "${CUSTOS_SESSION_SECRET:?Set CUSTOS_SESSION_SECRET in docker/.env (openssl rand -hex 32)}"
+      CUSTOS_ADMIN_USER: "${CUSTOS_ADMIN_USER:-admin}"
+      CUSTOS_ADMIN_PASSWORD: "${CUSTOS_ADMIN_PASSWORD:-}"
+      CUSTOS_SMTP_HOST: "${CUSTOS_SMTP_HOST:-}"
+      CUSTOS_SMTP_PORT: "${CUSTOS_SMTP_PORT:-587}"
+      CUSTOS_SMTP_USERNAME: "${CUSTOS_SMTP_USERNAME:-}"
+      CUSTOS_SMTP_PASSWORD: "${CUSTOS_SMTP_PASSWORD:-}"
+      CUSTOS_SMTP_FROM: "${CUSTOS_SMTP_FROM:-}"
+      CUSTOS_SMTP_TO: "${CUSTOS_SMTP_TO:-}"
+      CUSTOS_SMTP_STARTTLS: "${CUSTOS_SMTP_STARTTLS:-true}"
+      CUSTOS_PUBLIC_URL: "${CUSTOS_PUBLIC_URL:-}"
     depends_on:
       loki:
         condition: service_started
@@ -111,9 +117,24 @@ services:
       postgres:
         condition: service_healthy
 
+  # Test-only SMTP sink (Mailpit). Not started by default:
+  #   docker compose --profile mailtest up -d mailpit
+  # then set CUSTOS_SMTP_HOST=mailpit, CUSTOS_SMTP_PORT=1025,
+  # CUSTOS_SMTP_STARTTLS=false and restart the app.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: "no"
+    profiles: ["mailtest"]
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
 volumes:
   remote-logs:
   loki-data:
   alloy-data:
   postgres-data:
-  grafana-data:
