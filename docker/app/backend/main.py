@@ -990,9 +990,9 @@ def _worldmap_payload(source: str, range_s: int) -> dict:
         return cached[1]
     if source == "suricata":
         events, next_before = build_events(source="suricata", range_s=range_s,
-                                           eve_type="alert", limit=10000)
+                                           eve_type="alert", limit=5000)
     else:
-        events, next_before = build_events(source="firewall", range_s=range_s, limit=10000)
+        events, next_before = build_events(source="firewall", range_s=range_s, limit=5000)
     countries = {}
     points_map = {}
     private_count = 0

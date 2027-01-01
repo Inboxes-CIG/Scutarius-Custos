@@ -42,13 +42,11 @@ _cache = {}
 
 def _candidate_months():
     now = datetime.now(timezone.utc)
+    total = now.year * 12 + (now.month - 1)
     months = []
-    cursor = now.replace(day=1)
-    for _ in range(3):
-        months.append(cursor.strftime("%Y-%m"))
-        year = cursor.year + (cursor.month - 1) // 12
-        month = (cursor.month - 2) % 12 + 1
-        cursor = cursor.replace(year=year, month=month)
+    for back in range(3):
+        t = total - back
+        months.append(f"{t // 12:04d}-{t % 12 + 1:02d}")
     return months
 
 
