@@ -139,7 +139,7 @@
       "wm.note": "Events: {total} · lokal/privat: {private} · ohne Geo-Treffer: {unlocated}",
       "wm.truncated": " (Anzeige auf die neuesten 10.000 Events begrenzt)",
       "wm.home": "Eigene Position",
-      "wm.rockets": "Raketen: Live-Events fliegen von der Quelle zu deiner Position (häufigste öffentliche Ziel-IP, GeoIP).",
+      "wm.rockets": "Live: rote Linien wachsen von der Quelle zu deiner Position (häufigste öffentliche Ziel-IP, GeoIP) und lösen sich dort wieder auf.",
       "ip.title": "IP-Dossier",
       "ip.sub": "Alle Ereignisse zu dieser Adresse — letzte 7 Tage in Loki, plus Archiv-Zähler.",
       "ip.noip": "Keine IP angegeben — Dossier über einen Link aus einer Liste öffnen.",
@@ -423,7 +423,7 @@
       "wm.note": "Events: {total} · local/private: {private} · no geo match: {unlocated}",
       "wm.truncated": " (display limited to the newest 10,000 events)",
       "wm.home": "Own location",
-      "wm.rockets": "Rockets: live events fly from their source to your location (most frequent public destination IP, GeoIP).",
+      "wm.rockets": "Live: red lines grow from the source to your location (most frequent public destination IP, GeoIP) and dissolve there.",
       "ip.title": "IP Dossier",
       "ip.sub": "All events for this address — last 7 days in Loki, plus archive counters.",
       "ip.noip": "No IP given — open a dossier from a link in a list.",
@@ -683,6 +683,7 @@
         wmImpactTimers: {},
         wmRockets: [],
         wmRocketTimers: {},
+        wmRocketAnimTimer: null,
         worldData: { note: "" },
         worldOvNote: "",
         dossier: { ip: "", geo: null, ptr: null, counts_7d: {}, top_ports: { firewall: [], suricata: [] }, signatures: [], auth: { users: [] }, archive: {}, hosts: [], timeline: [], first_seen: null, last_seen: null },
@@ -1213,19 +1214,15 @@
               tooltip: { show: false }
             },
             {
+              // No moving symbol: the line itself grows from the source to
+              // the target, then dissolves from the source end (see
+              // tickRockets). Data is a slice of the sampled curve.
               id: "wm-rockets", type: "lines", coordinateSystem: "geo", geoIndex: 0, zlevel: 3,
               silent: true,
               tooltip: { show: false },
-              polyline: false,
-              effect: {
-                show: true, period: 5, trailLength: 0.35, symbolSize: 17, color: "#ff2d2d",
-                // Path points up (-y): ECharts rotates the symbol relative to
-                // the flight direction, so an up-pointing tip ends up aimed
-                // at the target instead of 90 degrees off.
-                symbol: "path://M0,-13 L4,-5 L8,6 L3,4 L0,6 L-3,4 L-8,6 L-4,-5 Z"
-              },
-              lineStyle: { width: 1.4, curveness: 0.35, opacity: 0.65, color: "#ff2d2d" },
-              data: this.wmRockets || []
+              polyline: true,
+              lineStyle: { width: 2.4, color: "#ff2d2d", opacity: 0.95, shadowBlur: 8, shadowColor: "#ff2d2d" },
+              data: this.rocketLineData()
             },
             {
               id: "wm-home", type: "scatter", coordinateSystem: "geo", geoIndex: 0, zlevel: 4,
@@ -1291,36 +1288,104 @@
         chart.setOption({
           series: [
             { id: "wm-impacts", data: data },
-            { id: "wm-rockets", data: this.wmRockets || [] }
+            { id: "wm-rockets", data: this.rocketLineData() }
           ]
         });
+      },
+      rocketLineData: function () {
+        return (this.wmRockets || []).map(function (r) {
+          return {
+            id: r.id,
+            coords: r.coords && r.coords.length > 1 ? r.coords : r.pts.slice(0, 2),
+            lineStyle: { color: "#ff2d2d", width: 2.4, opacity: 0.95, shadowBlur: 8, shadowColor: "#ff2d2d" }
+          };
+        });
+      },
+      rocketCurve: function (a, b) {
+        // Quadratic Bezier from a to b, control point offset perpendicular
+        // (same bowing side as ECharts curveness ~0.35 for geo lines).
+        var n = 40;
+        var dx = b[0] - a[0], dy = b[1] - a[1];
+        var len = Math.sqrt(dx * dx + dy * dy) || 1;
+        var cx = (a[0] + b[0]) / 2 + (-dy / len) * len * 0.18;
+        var cy = (a[1] + b[1]) / 2 + (dx / len) * len * 0.18;
+        var pts = [];
+        for (var i = 0; i <= n; i++) {
+          var t = i / n, u = 1 - t;
+          pts.push([u * u * a[0] + 2 * u * t * cx + t * t * b[0],
+                    u * u * a[1] + 2 * u * t * cy + t * t * b[1]]);
+        }
+        return pts;
+      },
+      sliceCurve: function (pts, tail, head) {
+        function at(t) {
+          var pos = Math.max(0, Math.min(1, t)) * (pts.length - 1);
+          var i = Math.floor(pos), f = pos - i;
+          if (i >= pts.length - 1) return pts[pts.length - 1].slice();
+          return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f,
+                  pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+        }
+        var out = [at(tail)];
+        for (var i = 0; i < pts.length; i++) {
+          var t = i / (pts.length - 1);
+          if (t > tail && t < head) out.push(pts[i]);
+        }
+        out.push(at(head));
+        return out;
+      },
+      tickRockets: function () {
+        // Phase 1 (0..45%): line grows from source to target.
+        // Phase 2 (45..100%): line dissolves from the source end.
+        var now = Date.now();
+        var growEnd = 0.45;
+        var alive = [];
+        for (var k = 0; k < this.wmRockets.length; k++) {
+          var r = this.wmRockets[k];
+          var p = (now - r.start) / r.dur;
+          if (p >= 1) continue;
+          var head, tail;
+          if (p < growEnd) { head = p / growEnd; tail = 0; }
+          else { head = 1; tail = (p - growEnd) / (1 - growEnd); }
+          if (!r.arrived && head >= 1) {
+            r.arrived = true;
+            this.flashHome(r.kind, r.target);
+          }
+          r.coords = this.sliceCurve(r.pts, tail, head);
+          alive.push(r);
+        }
+        this.wmRockets = alive;
+        if (!alive.length && this.wmRocketAnimTimer) {
+          clearInterval(this.wmRocketAnimTimer);
+          this.wmRocketAnimTimer = null;
+        }
+        this.updateImpactsChart();
       },
       spawnRocket: function (imp) {
         var target = (this.worldData || {}).target;
         if (!target || target.lon === null || target.lon === undefined ||
             imp.lon === null || imp.lon === undefined ||
             imp.lat === null || imp.lat === undefined) return;
-        var c = "#ff2d2d";
         var id = imp.ts_ns + "-" + imp.src_ip + "-rocket";
         if (this.wmRockets.some(function (r) { return r.id === id; })) return;
+        var from = [imp.lon, imp.lat], to = [target.lon, target.lat];
         this.wmRockets.push({
           id: id,
-          name: imp.src_ip || "",
-          coords: [[imp.lon, imp.lat], [target.lon, target.lat]],
-          lineStyle: { color: c, width: 1.6, curveness: 0.35, opacity: 0.9, shadowBlur: 10, shadowColor: c }
+          kind: imp.source || "firewall",
+          target: target,
+          pts: this.rocketCurve(from, to),
+          coords: [from],
+          start: Date.now(),
+          dur: 2000,
+          arrived: false
         });
-        while (this.wmRockets.length > 20) {
-          var old = this.wmRockets.shift();
-          if (this.wmRocketTimers[old.id]) { clearTimeout(this.wmRocketTimers[old.id]); delete this.wmRocketTimers[old.id]; }
+        while (this.wmRockets.length > 20) this.wmRockets.shift();
+        if (!this.wmRocketAnimTimer) {
+          var self = this;
+          this.wmRocketAnimTimer = setInterval(function () {
+            if (!document.hidden) self.tickRockets();
+          }, 33);
         }
-        var self = this;
-        this.wmRocketTimers[id] = setTimeout(function () {
-          self.wmRockets = self.wmRockets.filter(function (r) { return r.id !== id; });
-          delete self.wmRocketTimers[id];
-          self.flashHome(imp.source, target);
-          self.updateImpactsChart();
-        }, 5200);
-        this.updateImpactsChart();
+        this.tickRockets();
       },
       flashHome: function (kind, target) {
         var id = "home-" + impId();
@@ -1394,6 +1459,7 @@
         Object.keys(this.wmRocketTimers).forEach(function (k) { clearTimeout(self.wmRocketTimers[k]); });
         this.wmRocketTimers = {};
         this.wmRockets = [];
+        if (this.wmRocketAnimTimer) { clearInterval(this.wmRocketAnimTimer); this.wmRocketAnimTimer = null; }
         this.updateImpactsChart();
       },
       toggleLive: function () {
