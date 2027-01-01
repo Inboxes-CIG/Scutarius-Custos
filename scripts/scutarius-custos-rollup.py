@@ -29,7 +29,7 @@ import time as time_module
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 # table -> (logql template with {range} placeholder, [(column, kind), ...])
@@ -208,6 +208,53 @@ def write_day(day, rows_by_table):
         raise SystemExit(f"rollup: psql failed for {day}:\n{proc.stderr.strip()}")
 
 
+ROLLUP_RUNS_DDL = """
+CREATE TABLE IF NOT EXISTS rollup_runs (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    day DATE NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at TIMESTAMPTZ,
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'error')),
+    groups_count INTEGER NOT NULL DEFAULT 0,
+    events_count INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+
+def exec_sql(sql):
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".sql", delete=False, encoding="utf-8"
+    ) as handle:
+        handle.write(sql)
+        path = handle.name
+    try:
+        proc = subprocess.run(
+            ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", path],
+            capture_output=True, text=True, timeout=120,
+        )
+    finally:
+        os.unlink(path)
+    if proc.returncode != 0:
+        raise SystemExit(f"rollup: psql (bookkeeping) failed:\n{proc.stderr.strip()}")
+
+
+def record_run(day, started_at, finished_at, status, groups_count, events_count):
+    """Best-effort rollup_runs row for the status page (never fails the rollup)."""
+    try:
+        duration = int((finished_at - started_at).total_seconds())
+        exec_sql(
+            "INSERT INTO rollup_runs (day, started_at, finished_at, "
+            "duration_seconds, status, groups_count, events_count) VALUES ("
+            f"DATE '{day.isoformat()}', "
+            f"{sql_text(started_at.isoformat())}::timestamptz, "
+            f"{sql_text(finished_at.isoformat())}::timestamptz, "
+            f"{duration}, {sql_text(status)}, {int(groups_count)}, {int(events_count)});"
+        )
+    except SystemExit as exc:
+        print(f"rollup: could not record run for {day}: {exc}", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -244,19 +291,29 @@ def main(argv=None):
         raise SystemExit("rollup: --days must be >= 1")
 
     start_day = end_day - timedelta(days=args.days - 1)
+    if not args.dry_run:
+        exec_sql(ROLLUP_RUNS_DDL)
     day = start_day
     while day <= end_day:
-        rows = fetch_day_rows(loki_url, day, tz, args.timeout)
-        summary = {t: len(r) for t, r in rows.items()}
-        total_events = {
-            t: sum(r["event_count"] for r in rs) for t, rs in rows.items()
-        }
-        print(
-            f"rollup {day}: groups={summary} events={total_events}",
-            file=sys.stderr,
-        )
-        if not args.dry_run:
-            write_day(day, rows)
+        day_started = datetime.now(timezone.utc)
+        try:
+            rows = fetch_day_rows(loki_url, day, tz, args.timeout)
+            summary = {t: len(r) for t, r in rows.items()}
+            total_events = {
+                t: sum(r["event_count"] for r in rs) for t, rs in rows.items()
+            }
+            print(
+                f"rollup {day}: groups={summary} events={total_events}",
+                file=sys.stderr,
+            )
+            if not args.dry_run:
+                write_day(day, rows)
+                record_run(day, day_started, datetime.now(timezone.utc), "ok",
+                           sum(summary.values()), sum(total_events.values()))
+        except SystemExit:
+            if not args.dry_run:
+                record_run(day, day_started, datetime.now(timezone.utc), "error", 0, 0)
+            raise
         day += timedelta(days=1)
     return 0
 

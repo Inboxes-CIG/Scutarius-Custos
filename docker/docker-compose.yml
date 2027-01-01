@@ -74,6 +74,9 @@ services:
     restart: unless-stopped
     ports:
       - "${APP_BIND_IP:-0.0.0.0}:${APP_PORT:-8080}:8080"
+    volumes:
+      - remote-logs:/var/log/remote:ro
+      - geoip-data:/var/lib/geoip
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -92,6 +95,7 @@ services:
       CUSTOS_SMTP_TO: "${CUSTOS_SMTP_TO:-}"
       CUSTOS_SMTP_STARTTLS: "${CUSTOS_SMTP_STARTTLS:-true}"
       CUSTOS_PUBLIC_URL: "${CUSTOS_PUBLIC_URL:-}"
+      CUSTOS_MAIL_LANGUAGE: "${CUSTOS_MAIL_LANGUAGE:-de}"
     depends_on:
       loki:
         condition: service_started
@@ -138,3 +142,4 @@ volumes:
   loki-data:
   alloy-data:
   postgres-data:
+  geoip-data:

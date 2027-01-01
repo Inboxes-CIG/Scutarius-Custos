@@ -1,13 +1,17 @@
-/* Scutarius Custos theme handling — same model as Scutarius WebGUI:
+/* Scutarius Custos theme + language handling — same model as Scutarius WebGUI:
    5 designs (ops, nightwatch, daylight, ironclad, terra) x light/dark,
    persisted in localStorage (scutarius-theme / scutarius-design),
-   applied to <html> before first paint, "themechange" event for charts. */
+   applied to <html> before first paint, "themechange" event for charts.
+   Language (de/en) follows the same pattern: custos-lang in localStorage,
+   start value from the browser language, applied before first paint. */
 (function () {
   "use strict";
 
   var STORAGE_KEY = "scutarius-theme";
   var DESIGN_KEY = "scutarius-design";
+  var LANG_KEY = "custos-lang";
   var DESIGNS = ["ops", "nightwatch", "daylight", "ironclad", "terra"];
+  var LANGS = ["de", "en"];
   var root = document.documentElement;
 
   function validMode(value) {
@@ -18,12 +22,20 @@
     return DESIGNS.indexOf(value) !== -1;
   }
 
+  function validLang(value) {
+    return LANGS.indexOf(value) !== -1;
+  }
+
   function saved(key, valid) {
     try {
       var value = window.localStorage.getItem(key);
       if (valid(value)) return value;
     } catch (err) { /* localStorage may be blocked */ }
     return null;
+  }
+
+  function store(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (err) { /* ignore */ }
   }
 
   function systemTheme() {
@@ -33,6 +45,15 @@
       }
     } catch (err) { /* ignore */ }
     return "dark";
+  }
+
+  function systemLang() {
+    try {
+      var lang = (navigator.language || "de").toLowerCase();
+      return lang.indexOf("en") === 0 ? "en" : "de";
+    } catch (err) {
+      return "de";
+    }
   }
 
   function currentMode() {
@@ -45,14 +66,13 @@
     return validDesign(value) ? value : "ops";
   }
 
-  function persist(mode, design) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, mode);
-      window.localStorage.setItem(DESIGN_KEY, design);
-    } catch (err) { /* ignore */ }
+  function currentLang() {
+    var value = root.getAttribute("lang") || "";
+    if (validLang(value)) return value;
+    return saved(LANG_KEY, validLang) || systemLang();
   }
 
-  function emit() {
+  function emitTheme() {
     try {
       document.dispatchEvent(new CustomEvent("themechange", {
         detail: { mode: currentMode(), design: currentDesign() },
@@ -71,9 +91,27 @@
   function setTheme(design, mode) {
     var nextDesign = validDesign(design) ? design : "ops";
     var nextMode = validMode(mode) ? mode : "dark";
-    persist(nextMode, nextDesign);
+    store(STORAGE_KEY, nextMode);
+    store(DESIGN_KEY, nextDesign);
     applyTheme(nextMode, nextDesign);
-    emit();
+    emitTheme();
+  }
+
+  function applyLang(lang) {
+    var next = validLang(lang) ? lang : "de";
+    root.setAttribute("lang", next);
+    return next;
+  }
+
+  function setLang(lang) {
+    var next = applyLang(lang);
+    store(LANG_KEY, next);
+    try {
+      document.dispatchEvent(new CustomEvent("languagechange", {
+        detail: { lang: next },
+      }));
+    } catch (err) { /* ignore */ }
+    return next;
   }
 
   // Apply before first paint (script is loaded in <head>).
@@ -81,8 +119,9 @@
     saved(STORAGE_KEY, validMode) || systemTheme(),
     saved(DESIGN_KEY, validDesign) || "ops"
   );
+  applyLang(saved(LANG_KEY, validLang) || systemLang());
 
-  // Public API used by the Vue shell (controls are rendered by Vue).
+  // Public APIs used by the Vue shell (controls are rendered by Vue).
   window.CustosTheme = {
     designs: DESIGNS.slice(),
     mode: currentMode,
@@ -95,6 +134,13 @@
     },
   };
 
+  window.CustosLang = {
+    langs: LANGS.slice(),
+    get: currentLang,
+    set: setLang,
+    toggle: function () { return setLang(currentLang() === "en" ? "de" : "en"); },
+  };
+
   // Follow OS theme changes only while the user has not chosen explicitly.
   try {
     if (window.matchMedia) {
@@ -102,7 +148,7 @@
       var onChange = function () {
         if (!saved(STORAGE_KEY, validMode)) {
           applyTheme(systemTheme(), currentDesign());
-          emit();
+          emitTheme();
         }
       };
       if (media.addEventListener) media.addEventListener("change", onChange);

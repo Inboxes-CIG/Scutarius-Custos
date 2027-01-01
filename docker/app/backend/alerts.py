@@ -42,7 +42,83 @@ DEFAULT_RULES = [
         "description": "auditd-Ereignisse mit res=fail pro Programm innerhalb des Zeitfensters.",
         "enabled": True, "threshold": 10, "window_minutes": 15, "params": {},
     },
+    {
+        "key": "portscan_suspect",
+        "name": "Firewall: Portscan-Verdacht",
+        "description": "Eine Quell-IP kontaktiert viele verschiedene Zielports innerhalb des Zeitfensters.",
+        "enabled": True, "threshold": 20, "window_minutes": 10, "params": {},
+    },
+    {
+        "key": "dns_long_subdomain",
+        "name": "DNS: lange Subdomain",
+        "description": "DNS-Anfragen mit sehr langen Namen (ab 60 Zeichen) pro Quell-IP — möglicher Tunnel/DGA.",
+        "enabled": True, "threshold": 10, "window_minutes": 15, "params": {},
+    },
+    {
+        "key": "dns_nxdomain_rate",
+        "name": "DNS: NXDOMAIN-Rate",
+        "description": "Viele NXDOMAIN-Antworten pro Quell-IP innerhalb des Zeitfensters.",
+        "enabled": True, "threshold": 20, "window_minutes": 15, "params": {},
+    },
 ]
+
+# Localized rule names for e-mail subjects/bodies.
+RULE_MAIL_NAMES = {
+    "suricata_severity": ("Suricata: hohe Severity", "Suricata: high severity"),
+    "auth_failed_burst": ("Auth: Fehlversuch-Burst", "Auth: failed-login burst"),
+    "firewall_burst": ("Firewall: Block-Burst", "Firewall: block burst"),
+    "audit_sensitive": ("Audit: sensible Ereignisse", "Audit: sensitive events"),
+    "audit_fail_burst": ("Audit: Fehler-Burst", "Audit: failure burst"),
+    "portscan_suspect": ("Firewall: Portscan-Verdacht", "Firewall: possible port scan"),
+    "dns_long_subdomain": ("DNS: lange Subdomain", "DNS: long subdomain"),
+    "dns_nxdomain_rate": ("DNS: NXDOMAIN-Rate", "DNS: NXDOMAIN rate"),
+}
+
+MAIL_TEXT = {
+    "de": {
+        "alarm": "Scutarius Custos Alarm",
+        "rule": "Regel",
+        "events": "Ereignisse im Zeitfenster",
+        "threshold": "Schwelle",
+        "minutes": "Minuten",
+        "time": "Zeitpunkt",
+        "details": "Details",
+        "test_subject": "[Scutarius Custos] Testmail",
+        "test_body": "Dies ist eine Testmail von Scutarius Custos.\n\nZeitpunkt: {time}\nWenn du diese Mail siehst, ist der SMTP-Versand korrekt eingerichtet.\n",
+    },
+    "en": {
+        "alarm": "Scutarius Custos alarm",
+        "rule": "Rule",
+        "events": "Events in window",
+        "threshold": "Threshold",
+        "minutes": "minutes",
+        "time": "Time",
+        "details": "Details",
+        "test_subject": "[Scutarius Custos] test mail",
+        "test_body": "This is a test mail from Scutarius Custos.\n\nTime: {time}\nIf you receive this mail, SMTP delivery is configured correctly.\n",
+    },
+}
+
+
+def mail_lang() -> str:
+    return "en" if os.environ.get("CUSTOS_MAIL_LANGUAGE", "de").lower().startswith("en") else "de"
+
+
+def mail_texts() -> dict:
+    return MAIL_TEXT[mail_lang()]
+
+
+def mail_title(rule, breach) -> str:
+    names = RULE_MAIL_NAMES.get(rule["key"])
+    localized = names[1 if mail_lang() == "en" else 0] if names else rule["name"]
+    title = breach["title"]
+    if ": " in title:
+        return localized + ": " + title.split(": ", 1)[1]
+    return localized
+
+
+def test_mail_body() -> str:
+    return mail_texts()["test_body"].format(time=datetime.now(timezone.utc).isoformat())
 
 
 def seed_rules(conn) -> None:
@@ -131,6 +207,16 @@ def _breaches_for_rule(rule) -> list:
         query = (f'sum by (host, exe) (count_over_time({{job="audit"}} '
                  f'| result="fail" [{window_s}s]))')
         dims = ("host", "exe")
+    elif key == "dns_long_subdomain":
+        query = (f'sum by (src_ip) (count_over_time({{job="suricata", eve_type="dns"}} '
+                 f'| dns_query=~".{{60,}}" [{window_s}s]))')
+        dims = ("src_ip",)
+    elif key == "dns_nxdomain_rate":
+        query = (f'sum by (src_ip) (count_over_time({{job="suricata", eve_type="dns"}} '
+                 f'| dns_rcode=~"(?i:nxdomain)|^3$" [{window_s}s]))')
+        dims = ("src_ip",)
+    elif key == "portscan_suspect":
+        return _portscan_breaches(rule, window_s)
     else:
         return breaches
     series = loki.query_instant(query, at_ns=now_ns)
@@ -160,23 +246,66 @@ def _breaches_for_rule(rule) -> list:
     return breaches
 
 
+def _portscan_breaches(rule, window_s) -> list:
+    """Distinct destination ports per source IP within the window."""
+    from collections import Counter
+
+    now_ns = int(time.time() * 1e9)
+    start_ns = now_ns - window_s * 1_000_000_000
+    series = loki.query_range('{job="firewall"}', start_ns, now_ns,
+                              limit=5000, direction="backward")
+    per_src = {}
+    for entry in series:
+        fields = entry.get("metric", {})
+        src_ip = fields.get("src_ip", "")
+        dest_port = fields.get("dest_port", "")
+        if not src_ip:
+            continue
+        bucket = per_src.setdefault(src_ip, {"ports": set(), "count": 0, "port_counts": Counter()})
+        bucket["count"] += len(entry.get("values", []))
+        if dest_port:
+            bucket["ports"].add(str(dest_port))
+            bucket["port_counts"][str(dest_port)] += 1
+    threshold = int(rule["threshold"])
+    breaches = []
+    for src_ip, bucket in per_src.items():
+        distinct = len(bucket["ports"])
+        if distinct < threshold:
+            continue
+        top_ports = [p for p, _c in bucket["port_counts"].most_common(10)]
+        detail = {
+            "src_ip": src_ip, "distinct_ports": distinct,
+            "events": bucket["count"], "threshold": threshold,
+            "window_minutes": int(rule["window_minutes"]),
+            "top_ports": top_ports,
+        }
+        breaches.append({
+            "dedupe_key": src_ip,
+            "title": f"{rule['name']}: src_ip={src_ip}",
+            "detail": detail,
+            "count": distinct,
+        })
+    return breaches
+
+
 def _mail_body(rule, breach, incident_id) -> str:
+    texts = mail_texts()
     public_url = os.environ.get("CUSTOS_PUBLIC_URL", "").rstrip("/")
     lines = [
-        "Scutarius Custos Alarm",
+        texts["alarm"],
         "",
-        breach["title"],
+        mail_title(rule, breach),
         "",
-        f"Regel: {rule['name']} ({rule['key']})",
-        f"Ereignisse im Zeitfenster: {breach['count']} "
-        f"(Schwelle: {rule['threshold']} in {rule['window_minutes']} Minuten)",
+        f"{texts['rule']}: {mail_title(rule, breach).split(':')[0]} ({rule['key']})",
+        f"{texts['events']}: {breach['count']} "
+        f"({texts['threshold']}: {rule['threshold']} in {rule['window_minutes']} {texts['minutes']})",
         "",
         json.dumps(breach["detail"], ensure_ascii=False, indent=2),
         "",
-        f"Zeitpunkt: {datetime.now(timezone.utc).isoformat()}",
+        f"{texts['time']}: {datetime.now(timezone.utc).isoformat()}",
     ]
     if public_url:
-        lines += ["", f"Details: {public_url}/#/alerts (Incident #{incident_id})"]
+        lines += ["", f"{texts['details']}: {public_url}/#/alerts (Incident #{incident_id})"]
     return "\n".join(lines) + "\n"
 
 
@@ -233,7 +362,7 @@ def evaluate_all() -> int:
     for rule, breach, incident_id in notices:
         error = ""
         try:
-            send_mail(f"[Scutarius Custos] {breach['title']}",
+            send_mail(f"[Scutarius Custos] {mail_title(rule, breach)}",
                       _mail_body(rule, breach, incident_id))
         except Exception as exc:  # recorded below; retry after repeat interval
             error = str(exc)

@@ -6,10 +6,15 @@ SPA. Authentication uses a signed session cookie with roles admin/viewer;
 an SMTP alert engine evaluates preset rules every minute.
 """
 import base64
+import concurrent.futures
+import contextvars
+import ipaddress
 import json
 import os
 import re
 import secrets
+import shutil
+import socket
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -21,7 +26,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import alerts, auth, db, loki
+from . import alerts, auth, db, geoip, loki
+from .iso3166 import ALPHA2_TO_NUMERIC
 
 VERSION = os.environ.get("CUSTOS_VERSION", "0.2.0-dev")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -73,11 +79,32 @@ async def lifespan(_app: FastAPI):
         alerts.seed_rules(conn)
     thread = threading.Thread(target=alerts.run_forever, daemon=True, name="alerts")
     thread.start()
+    geoip.start_updater()
     yield
 
 
 app = FastAPI(title="Scutarius Custos", docs_url=None, redoc_url=None,
               openapi_url=None, lifespan=lifespan)
+
+_locale_var = contextvars.ContextVar("custos_locale", default="de")
+
+
+def current_locale() -> str:
+    return _locale_var.get()
+
+
+def tr(de_text: str, en_text: str) -> str:
+    return en_text if current_locale() == "en" else de_text
+
+
+@app.middleware("http")
+async def locale_middleware(request, call_next):
+    lang = "en" if request.headers.get("accept-language", "").lower().startswith("en") else "de"
+    token = _locale_var.set(lang)
+    try:
+        return await call_next(request)
+    finally:
+        _locale_var.reset(token)
 
 
 # --------------------------------------------------------------------------
@@ -132,30 +159,30 @@ def get_current_user(request: Request) -> dict:
             except Exception:
                 user = None
     if user is None or not user["is_active"]:
-        raise HTTPException(status_code=401, detail="Nicht angemeldet")
+        raise HTTPException(status_code=401, detail=tr("Nicht angemeldet", "Not logged in"))
     return user
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="Nur für Admins")
+        raise HTTPException(status_code=403, detail=tr("Nur für Admins", "Admins only"))
     return user
 
 
 def validate_filter_value(value: str) -> str:
     value = (value or "").strip()
     if any(ch in value for ch in ('"', "\\", "\n", "\r", "`")):
-        raise HTTPException(status_code=400, detail="Ungültiger Filterwert")
+        raise HTTPException(status_code=400, detail=tr("Ungültiger Filterwert", "Invalid filter value"))
     return value
 
 
 def validate_password(password: str) -> None:
     if len(password or "") < 8:
-        raise HTTPException(status_code=400, detail="Passwort muss mindestens 8 Zeichen lang sein")
+        raise HTTPException(status_code=400, detail=tr("Passwort muss mindestens 8 Zeichen lang sein", "Password must be at least 8 characters long"))
 
 
 def loki_fail(exc: loki.LokiError) -> HTTPException:
-    return HTTPException(status_code=502, detail=f"Loki nicht erreichbar: {exc}")
+    return HTTPException(status_code=502, detail=tr("Loki nicht erreichbar: ", "Loki unreachable: ") + str(exc))
 
 
 def ts_series(selector: str, group_by: str, range_s: int):
@@ -196,6 +223,24 @@ def instant_total(selector: str, range_s: int) -> float:
     return loki.scalar(result)
 
 
+def flatten_events(result):
+    events = []
+    for stream in result:
+        fields = dict(stream.get("stream", {}))
+        for pair in stream.get("values", []):
+            try:
+                ts_ns = int(pair[0])
+            except (TypeError, ValueError, IndexError):
+                continue
+            events.append({
+                "ts": ts_ns // 1_000_000, "ts_ns": ts_ns,
+                "source": fields.get("job", ""), "host": fields.get("host", ""),
+                "fields": fields, "line": pair[1] if len(pair) > 1 else "",
+            })
+    events.sort(key=lambda e: e["ts_ns"], reverse=True)
+    return events
+
+
 def build_events(source="all", range_s=86400, host="", eve_type="", category="",
                  severity="", src_ip="", dest_ip="", dest_port="", proto="",
                  service="", result="", username="", audit_type="", audit_key="",
@@ -203,7 +248,7 @@ def build_events(source="all", range_s=86400, host="", eve_type="", category="",
     host = validate_filter_value(host)
     q = (q or "").strip()
     if "`" in q:
-        raise HTTPException(status_code=400, detail="Ungültiger Suchtext")
+        raise HTTPException(status_code=400, detail=tr("Ungültiger Suchtext", "Invalid search text"))
     selector_parts = []
     filters = []
 
@@ -256,20 +301,7 @@ def build_events(source="all", range_s=86400, host="", eve_type="", category="",
                                   direction="backward")
     except loki.LokiError as exc:
         raise loki_fail(exc) from exc
-    events = []
-    for stream in result:
-        fields = dict(stream.get("stream", {}))
-        for pair in stream.get("values", []):
-            try:
-                ts_ns = int(pair[0])
-            except (TypeError, ValueError, IndexError):
-                continue
-            events.append({
-                "ts": ts_ns // 1_000_000, "ts_ns": ts_ns,
-                "source": fields.get("job", ""), "host": fields.get("host", ""),
-                "fields": fields, "line": pair[1] if len(pair) > 1 else "",
-            })
-    events.sort(key=lambda e: e["ts_ns"], reverse=True)
+    events = flatten_events(result)
     next_before = events[-1]["ts_ns"] - 1 if events and len(events) >= int(limit) else None
     return events, next_before
 
@@ -351,7 +383,7 @@ def login(payload: LoginIn):
     user = fetch_user_by_name(payload.username.strip())
     if (user is None or not user["is_active"]
             or not auth.verify_password(payload.password, user["password_hash"])):
-        raise HTTPException(status_code=401, detail="Benutzername oder Passwort falsch")
+        raise HTTPException(status_code=401, detail=tr("Benutzername oder Passwort falsch", "Wrong username or password"))
     with db.connect() as conn:
         with db.cursor(conn) as cur:
             cur.execute("UPDATE app_users SET last_login_at = now() WHERE id = %s",
@@ -380,7 +412,7 @@ def me(user: dict = Depends(get_current_user)):
 @app.post("/api/auth/change-password")
 def change_password(payload: PasswordIn, user: dict = Depends(get_current_user)):
     if not auth.verify_password(payload.old_password, user["password_hash"]):
-        raise HTTPException(status_code=400, detail="Aktuelles Passwort falsch")
+        raise HTTPException(status_code=400, detail=tr("Aktuelles Passwort falsch", "Current password is wrong"))
     validate_password(payload.new_password)
     with db.connect() as conn:
         with db.cursor(conn) as cur:
@@ -404,12 +436,12 @@ def create_user(payload: UserIn, _user: dict = Depends(require_admin)):
     username = payload.username.strip()
     if not USERNAME_RE.match(username):
         raise HTTPException(status_code=400,
-                            detail="Benutzername: 3–32 Zeichen, Buchstaben/Ziffern/_ . -")
+                            detail=tr("Benutzername: 3–32 Zeichen, Buchstaben/Ziffern/_ . -", "Username: 3–32 characters, letters/digits/_ . -"))
     if payload.role not in ("admin", "viewer"):
-        raise HTTPException(status_code=400, detail="Rolle muss admin oder viewer sein")
+        raise HTTPException(status_code=400, detail=tr("Rolle muss admin oder viewer sein", "Role must be admin or viewer"))
     validate_password(payload.password)
     if fetch_user_by_name(username) is not None:
-        raise HTTPException(status_code=409, detail="Benutzer existiert bereits")
+        raise HTTPException(status_code=409, detail=tr("Benutzer existiert bereits", "User already exists"))
     with db.connect() as conn:
         with db.cursor(conn) as cur:
             cur.execute(
@@ -427,14 +459,14 @@ def update_user(user_id: int, payload: UserUpdateIn,
                 current: dict = Depends(require_admin)):
     target = fetch_user_by_id(user_id)
     if target is None:
-        raise HTTPException(status_code=404, detail="Benutzer nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Benutzer nicht gefunden", "User not found"))
     if payload.role is not None and payload.role not in ("admin", "viewer"):
-        raise HTTPException(status_code=400, detail="Rolle muss admin oder viewer sein")
+        raise HTTPException(status_code=400, detail=tr("Rolle muss admin oder viewer sein", "Role must be admin or viewer"))
     if current["id"] == user_id:
         if payload.role is not None and payload.role != "admin":
-            raise HTTPException(status_code=400, detail="Du kannst deine eigene Rolle nicht ändern")
+            raise HTTPException(status_code=400, detail=tr("Du kannst deine eigene Rolle nicht ändern", "You cannot change your own role"))
         if payload.is_active is False:
-            raise HTTPException(status_code=400, detail="Du kannst dich nicht selbst deaktivieren")
+            raise HTTPException(status_code=400, detail=tr("Du kannst dich nicht selbst deaktivieren", "You cannot deactivate yourself"))
     sets, params = [], []
     if payload.display_name is not None:
         sets.append("display_name = %s"); params.append(payload.display_name.strip())
@@ -460,16 +492,16 @@ def update_user(user_id: int, payload: UserUpdateIn,
 @app.delete("/api/users/{user_id}")
 def delete_user(user_id: int, current: dict = Depends(require_admin)):
     if current["id"] == user_id:
-        raise HTTPException(status_code=400, detail="Du kannst dich nicht selbst löschen")
+        raise HTTPException(status_code=400, detail=tr("Du kannst dich nicht selbst löschen", "You cannot delete yourself"))
     target = fetch_user_by_id(user_id)
     if target is None:
-        raise HTTPException(status_code=404, detail="Benutzer nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Benutzer nicht gefunden", "User not found"))
     with db.connect() as conn:
         with db.cursor(conn) as cur:
             cur.execute("SELECT count(*) AS n FROM app_users WHERE role='admin' AND is_active")
             admins = cur.fetchone()["n"]
             if target["role"] == "admin" and target["is_active"] and admins <= 1:
-                raise HTTPException(status_code=400, detail="Letzter Admin darf nicht gelöscht werden")
+                raise HTTPException(status_code=400, detail=tr("Letzter Admin darf nicht gelöscht werden", "The last admin cannot be deleted"))
             cur.execute("DELETE FROM app_users WHERE id = %s", (user_id,))
         conn.commit()
     return {"ok": True}
@@ -519,9 +551,34 @@ def suricata_stats(range: str = Query("7d"), _user: dict = Depends(get_current_u
         recent[kind] = events
     alerts_recent, _ = build_events(source="suricata", range_s=range_s,
                                      eve_type="alert", limit=15)
+    flow_top = []
+    try:
+        merged = {}
+        for alias, json_path in (("bts", "flow.bytes_toserver"), ("btc", "flow.bytes_toclient")):
+            flow_query = (
+                f'sum by (src_ip, dest_ip) (sum_over_time('
+                f'{{job="suricata", eve_type="flow"}} | json {alias}="{json_path}" '
+                f'| __error__="" | unwrap {alias} [{range_s}s]))'
+            )
+            for entry in loki.query_instant(flow_query, at_ns=now_ns()):
+                metric = entry.get("metric", {})
+                value = entry.get("value")
+                try:
+                    amount = float(value[1]) if value else 0.0
+                except (TypeError, ValueError, IndexError):
+                    continue
+                key = (metric.get("src_ip", ""), metric.get("dest_ip", ""))
+                merged[key] = merged.get(key, 0.0) + amount
+        flow_top = [
+            {"metric": {"src_ip": src, "dest_ip": dst}, "value": total}
+            for (src, dst), total in sorted(merged.items(), key=lambda kv: kv[1], reverse=True)[:10]
+        ]
+    except Exception:
+        flow_top = []
     return {
         "range": loki.range_label(range_s),
         "total_alerts": instant_total(sel, range_s),
+        "flow_top": flow_top,
         "category_top": topk_instant(sel, "category", range_s, k=10),
         "signature_top": topk_instant(sel, "signature", range_s, k=12),
         "port_top": topk_instant(sel, "dest_port", range_s, k=10),
@@ -596,7 +653,7 @@ def events_search(
     _user: dict = Depends(get_current_user),
 ):
     if source not in ("all", "suricata", "firewall", "auth", "audit", "misc"):
-        raise HTTPException(status_code=400, detail="Unbekannte Quelle")
+        raise HTTPException(status_code=400, detail=tr("Unbekannte Quelle", "Unknown source"))
     events, next_before = build_events(
         source=source, range_s=loki.parse_range(range), host=host,
         eve_type=eve_type, category=category, severity=severity, src_ip=src_ip,
@@ -715,9 +772,9 @@ class RuleUpdateIn(BaseModel):
 def update_rule(key: str, payload: RuleUpdateIn,
                 _user: dict = Depends(require_admin)):
     if payload.threshold is not None and not (1 <= payload.threshold <= 100000):
-        raise HTTPException(status_code=400, detail="Schwelle muss zwischen 1 und 100000 liegen")
+        raise HTTPException(status_code=400, detail=tr("Schwelle muss zwischen 1 und 100000 liegen", "Threshold must be between 1 and 100000"))
     if payload.window_minutes is not None and not (1 <= payload.window_minutes <= 10080):
-        raise HTTPException(status_code=400, detail="Zeitfenster muss 1–10080 Minuten betragen")
+        raise HTTPException(status_code=400, detail=tr("Zeitfenster muss 1–10080 Minuten betragen", "Window must be 1–10080 minutes"))
     sets, params = ["updated_at = now()"], []
     if payload.enabled is not None:
         sets.append("enabled = %s"); params.append(payload.enabled)
@@ -732,7 +789,7 @@ def update_rule(key: str, payload: RuleUpdateIn,
             cur.execute(f"SELECT * FROM alert_rules WHERE key = %s", (key,))
             existing = cur.fetchone()
             if existing is None:
-                raise HTTPException(status_code=404, detail="Regel nicht gefunden")
+                raise HTTPException(status_code=404, detail=tr("Regel nicht gefunden", "Rule not found"))
             if len(sets) > 1:
                 params.append(key)
                 cur.execute(
@@ -751,7 +808,7 @@ class SilenceIn(BaseModel):
 def silence_rule(key: str, payload: SilenceIn,
                  _user: dict = Depends(require_admin)):
     if not (0 <= payload.hours <= 720):
-        raise HTTPException(status_code=400, detail="Stille Dauer muss 0–720 Stunden betragen")
+        raise HTTPException(status_code=400, detail=tr("Stille Dauer muss 0–720 Stunden betragen", "Silence duration must be 0–720 hours"))
     with db.connect() as conn:
         with db.cursor(conn) as cur:
             if payload.hours == 0:
@@ -763,7 +820,7 @@ def silence_rule(key: str, payload: SilenceIn,
                             "WHERE key = %s RETURNING *", (payload.hours, key))
             row = cur.fetchone()
             if row is None:
-                raise HTTPException(status_code=404, detail="Regel nicht gefunden")
+                raise HTTPException(status_code=404, detail=tr("Regel nicht gefunden", "Rule not found"))
         conn.commit()
     return {"rule": rule_public(row)}
 
@@ -772,7 +829,7 @@ def silence_rule(key: str, payload: SilenceIn,
 def list_incidents(status: str = Query("open"), limit: int = Query(100, ge=1, le=500),
                    _user: dict = Depends(get_current_user)):
     if status not in ("open", "acked", "all"):
-        raise HTTPException(status_code=400, detail="Status muss open, acked oder all sein")
+        raise HTTPException(status_code=400, detail=tr("Status muss open, acked oder all sein", "Status must be open, acked or all"))
     sql = "SELECT * FROM alert_incidents"
     params = []
     if status != "all":
@@ -800,7 +857,7 @@ def ack_incident(incident_id: int, payload: AckIn,
                 (user["username"], payload.note.strip(), incident_id))
             row = cur.fetchone()
             if row is None:
-                raise HTTPException(status_code=404, detail="Incident nicht gefunden")
+                raise HTTPException(status_code=404, detail=tr("Incident nicht gefunden", "Incident not found"))
         conn.commit()
     return {"incident": incident_public(row)}
 
@@ -809,15 +866,317 @@ def ack_incident(incident_id: int, payload: AckIn,
 def test_mail(_user: dict = Depends(require_admin)):
     if not alerts.smtp_configured():
         raise HTTPException(status_code=400,
-                            detail="SMTP ist nicht konfiguriert (CUSTOS_SMTP_HOST/FROM/TO in der .env setzen)")
-    body = ("Dies ist eine Testmail von Scutarius Custos.\n\n"
-            f"Zeitpunkt: {datetime.now(timezone.utc).isoformat()}\n"
-            "Wenn du diese Mail siehst, ist der SMTP-Versand korrekt eingerichtet.\n")
+                            detail=tr("SMTP ist nicht konfiguriert (CUSTOS_SMTP_HOST/FROM/TO in der .env setzen)",
+                                      "SMTP is not configured (set CUSTOS_SMTP_HOST/FROM/TO in .env)"))
     try:
-        alerts.send_mail("[Scutarius Custos] Testmail", body)
+        alerts.send_mail(alerts.mail_texts()["test_subject"], alerts.test_mail_body())
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"SMTP-Versand fehlgeschlagen: {exc}") from exc
+        raise HTTPException(status_code=502,
+                            detail=tr("SMTP-Versand fehlgeschlagen: ", "SMTP delivery failed: ") + str(exc)) from exc
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------
+# GeoIP: status, IP dossier, world map
+# --------------------------------------------------------------------------
+
+def _ptr_lookup(ip: str):
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+            name = ex.submit(socket.gethostbyaddr, ip).result(timeout=3)
+        return name[0] if name else None
+    except Exception:
+        return None
+
+
+@app.get("/api/geoip/status")
+def geoip_status_endpoint(_user: dict = Depends(get_current_user)):
+    return geoip.status()
+
+
+@app.get("/api/ip/dossier")
+def ip_dossier(ip: str = Query(...), _user: dict = Depends(get_current_user)):
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        raise HTTPException(status_code=400,
+                            detail=tr("Ungültige IP-Adresse", "Invalid IP address"))
+    ip = str(addr)
+    range_s = 7 * 86400
+    geo = geoip.lookup(ip)
+    ptr = None if geo.get("private") else _ptr_lookup(ip)
+    counts = {
+        "suricata_alerts_src": instant_total(f'{{job="suricata", eve_type="alert"}} | src_ip="{ip}"', range_s),
+        "suricata_src": instant_total(f'{{job="suricata"}} | src_ip="{ip}"', range_s),
+        "suricata_dst": instant_total(f'{{job="suricata"}} | dest_ip="{ip}"', range_s),
+        "firewall_src": instant_total(f'{{job="firewall"}} | src_ip="{ip}"', range_s),
+        "firewall_dst": instant_total(f'{{job="firewall"}} | dest_ip="{ip}"', range_s),
+        "auth_src": instant_total(f'{{job="auth"}} | src_ip="{ip}"', range_s),
+    }
+    end = now_ns()
+    start = end - range_s * 1_000_000_000
+    first_seen = last_seen = None
+    try:
+        q_src = f'{{job=~"suricata|firewall|auth"}} | src_ip="{ip}"'
+        fwd = flatten_events(loki.query_range(q_src, start, end, limit=1, direction="forward"))
+        if fwd:
+            first_seen = fwd[0]["ts"]
+        bwd = flatten_events(loki.query_range(q_src, start, end, limit=1, direction="backward"))
+        if bwd:
+            last_seen = bwd[0]["ts"]
+    except loki.LokiError:
+        pass
+    timeline = []
+    try:
+        for query, lim in ((f'{{job=~"suricata|firewall|auth"}} | src_ip="{ip}"', 150),
+                           (f'{{job=~"suricata|firewall"}} | dest_ip="{ip}"', 100)):
+            result = loki.query_range(query, start, end, limit=lim, direction="backward")
+            timeline.extend(flatten_events(result))
+    except loki.LokiError as exc:
+        raise loki_fail(exc) from exc
+    timeline.sort(key=lambda e: e["ts_ns"], reverse=True)
+    seen = set()
+    merged = []
+    for ev in timeline:
+        key = (ev["ts_ns"], ev["line"])
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(ev)
+    hosts = sorted({e["host"] for e in merged if e.get("host")})
+    archive_counts = {"firewall": 0.0, "alerts": 0.0, "auth": 0.0}
+    try:
+        with db.connect() as conn:
+            with db.cursor(conn) as cur:
+                for key, table in (("firewall", "daily_firewall"),
+                                   ("alerts", "daily_suricata_alerts"),
+                                   ("auth", "daily_auth")):
+                    cur.execute(
+                        f"SELECT COALESCE(SUM(event_count),0) AS n FROM {table} WHERE src_ip = %s",
+                        (ip,))
+                    archive_counts[key] = float(cur.fetchone()["n"])
+    except Exception:
+        pass
+    return {
+        "ip": ip,
+        "geo": geo,
+        "ptr": ptr,
+        "first_seen": first_seen,
+        "last_seen": last_seen,
+        "counts_7d": counts,
+        "top_ports": {
+            "firewall": topk_instant(f'{{job="firewall"}} | src_ip="{ip}"', "dest_port", range_s, k=8),
+            "suricata": topk_instant(f'{{job="suricata", eve_type="alert"}} | src_ip="{ip}"', "dest_port", range_s, k=8),
+        },
+        "signatures": topk_instant(f'{{job="suricata", eve_type="alert"}} | src_ip="{ip}"', "signature", range_s, k=8),
+        "auth": {
+            "failed": instant_total(f'{{job="auth"}} | src_ip="{ip}" | result="Failed"', range_s),
+            "accepted": instant_total(f'{{job="auth"}} | src_ip="{ip}" | result="Accepted"', range_s),
+            "users": topk_instant(f'{{job="auth"}} | src_ip="{ip}"', "username", range_s, k=8),
+        },
+        "archive": archive_counts,
+        "hosts": hosts,
+        "timeline": merged[:200],
+    }
+
+
+_world_cache = {}
+
+
+def _worldmap_payload(source: str, range_s: int) -> dict:
+    cache_key = (source, range_s)
+    cached = _world_cache.get(cache_key)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    if source == "suricata":
+        events, next_before = build_events(source="suricata", range_s=range_s,
+                                           eve_type="alert", limit=10000)
+    else:
+        events, next_before = build_events(source="firewall", range_s=range_s, limit=10000)
+    countries = {}
+    points_map = {}
+    private_count = 0
+    unlocated = 0
+    for ev in events:
+        ip = (ev.get("fields") or {}).get("src_ip", "")
+        if not ip:
+            continue
+        geo = geoip.lookup(ip)
+        if geo.get("private"):
+            private_count += 1
+            continue
+        code = (geo.get("country_code") or "").upper()
+        numeric = ALPHA2_TO_NUMERIC.get(code)
+        if not geo.get("found") or not numeric:
+            unlocated += 1
+            continue
+        countries[numeric] = countries.get(numeric, 0) + 1
+        lat, lon = geo.get("latitude"), geo.get("longitude")
+        if lat is not None and lon is not None:
+            try:
+                key = (round(float(lat), 1), round(float(lon), 1))
+            except (TypeError, ValueError):
+                continue
+            slot = points_map.get(key)
+            if slot is None:
+                points_map[key] = {"lon": key[1], "lat": key[0], "count": 0,
+                                   "country_code": code,
+                                   "country": geo.get("country_name"),
+                                   "city": geo.get("city")}
+            points_map[key]["count"] += 1
+    points = sorted(points_map.values(), key=lambda p: p["count"], reverse=True)[:300]
+    payload = {
+        "source": source,
+        "range": loki.range_label(range_s),
+        "truncated": next_before is not None,
+        "total_events": len(events),
+        "private_count": private_count,
+        "unlocated_count": unlocated,
+        "countries": countries,
+        "points": points,
+        "generated_at": int(time.time() * 1000),
+    }
+    _world_cache[cache_key] = (time.time(), payload)
+    return payload
+
+
+@app.get("/api/worldmap")
+def worldmap(source: str = Query("firewall"), range: str = Query("7d"),
+             _user: dict = Depends(get_current_user)):
+    if source not in ("firewall", "suricata"):
+        raise HTTPException(status_code=400,
+                            detail=tr("Quelle muss firewall oder suricata sein",
+                                      "Source must be firewall or suricata"))
+    return _worldmap_payload(source, loki.parse_range(range))
+
+
+@app.get("/api/worldmap/live")
+def worldmap_live(source: str = Query("firewall"), since: int = Query(0),
+                  _user: dict = Depends(get_current_user)):
+    if source not in ("firewall", "suricata"):
+        raise HTTPException(status_code=400,
+                            detail=tr("Quelle muss firewall oder suricata sein",
+                                      "Source must be firewall or suricata"))
+    end = now_ns()
+    start = int(since) if since else end - 60 * 1_000_000_000
+    selector = '{job="firewall"}' if source == "firewall" else '{job="suricata", eve_type="alert"}'
+    try:
+        result = loki.query_range(selector, start, end, limit=500, direction="forward")
+    except loki.LokiError as exc:
+        raise loki_fail(exc) from exc
+    impacts = []
+    next_since = start
+    for ev in flatten_events(result):
+        if ev["ts_ns"] > next_since:
+            next_since = ev["ts_ns"]
+        if ev["ts_ns"] <= start and since:
+            continue
+        ip = (ev.get("fields") or {}).get("src_ip", "")
+        if not ip:
+            continue
+        geo = geoip.lookup(ip)
+        if geo.get("private") or not geo.get("found"):
+            continue
+        lat, lon = geo.get("latitude"), geo.get("longitude")
+        if lat is None or lon is None:
+            continue
+        try:
+            lat_f, lon_f = float(lat), float(lon)
+        except (TypeError, ValueError):
+            continue
+        impacts.append({
+            "ts": ev["ts"], "ts_ns": ev["ts_ns"], "src_ip": ip,
+            "country_code": geo.get("country_code"),
+            "country": geo.get("country_name"), "city": geo.get("city"),
+            "lon": lon_f, "lat": lat_f,
+        })
+    return {"impacts": impacts, "next_since": next_since, "server_now": end}
+
+
+@app.get("/api/status")
+def status_page(_user: dict = Depends(require_admin)):
+    remote_dir = os.environ.get("CUSTOS_REMOTE_DIR", "/var/log/remote")
+    files = []
+    try:
+        for name in sorted(os.listdir(remote_dir)):
+            path = os.path.join(remote_dir, name)
+            if os.path.isfile(path):
+                st = os.stat(path)
+                files.append({
+                    "name": name, "size_bytes": st.st_size,
+                    "modified_at": datetime.fromtimestamp(
+                        st.st_mtime, tz=timezone.utc).isoformat(),
+                })
+    except OSError:
+        pass
+    try:
+        usage = shutil.disk_usage(remote_dir)
+        disk = {"total": usage.total, "used": usage.used, "free": usage.free}
+    except OSError:
+        disk = None
+    db_ok = False
+    db_size = None
+    try:
+        with db.connect() as conn:
+            with db.cursor(conn) as cur:
+                cur.execute("SELECT pg_database_size(current_database()) AS n")
+                db_size = int(cur.fetchone()["n"])
+        db_ok = True
+    except Exception:
+        pass
+    runs = []
+    try:
+        with db.connect() as conn:
+            with db.cursor(conn) as cur:
+                cur.execute("SELECT * FROM rollup_runs ORDER BY id DESC LIMIT 5")
+                for row in cur.fetchall():
+                    item = dict(row)
+                    for key in ("day", "started_at", "finished_at"):
+                        if item.get(key) is not None:
+                            item[key] = item[key].isoformat()
+                    runs.append(item)
+    except Exception:
+        pass
+    parser_errors = {}
+    for job in ("suricata", "firewall", "auth", "audit", "misc"):
+        try:
+            parser_errors[job] = instant_total(f'{{job="{job}"}} | __error__!=""', 86400)
+        except Exception:
+            parser_errors[job] = None
+    lag = None
+    try:
+        latest, _nb = build_events(source="all", range_s=7 * 86400, limit=1)
+        if latest:
+            lag = max(0, int((now_ns() - latest[0]["ts_ns"]) / 1_000_000_000))
+    except Exception:
+        pass
+    open_incidents = 0
+    try:
+        with db.connect() as conn:
+            with db.cursor(conn) as cur:
+                cur.execute("SELECT count(*) AS n FROM alert_incidents WHERE status='open'")
+                open_incidents = cur.fetchone()["n"]
+    except Exception:
+        pass
+    s = alerts.smtp_settings()
+    return {
+        "version": VERSION,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "loki_ready": loki.ready(),
+        "db_ok": db_ok,
+        "db_size_bytes": db_size,
+        "ingest_lag_seconds": lag,
+        "receiver_files": files,
+        "disk": disk,
+        "rollup_runs": runs,
+        "parser_errors_24h": parser_errors,
+        "geoip": geoip.status(),
+        "smtp": {
+            "configured": alerts.smtp_configured(s),
+            "host": s["host"], "port": s["port"], "from": s["from"], "to": s["to"],
+        },
+        "open_incidents": open_incidents,
+    }
 
 
 # --------------------------------------------------------------------------

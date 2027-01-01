@@ -73,6 +73,18 @@ DDL = [
     CREATE INDEX IF NOT EXISTS idx_alert_incidents_status
         ON alert_incidents (status, first_seen DESC)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS rollup_runs (
+        id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        day DATE NOT NULL,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        finished_at TIMESTAMPTZ,
+        duration_seconds INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'error')),
+        groups_count INTEGER NOT NULL DEFAULT 0,
+        events_count INTEGER NOT NULL DEFAULT 0
+    )
+    """,
 ]
 
 

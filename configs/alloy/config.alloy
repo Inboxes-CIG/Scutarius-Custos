@@ -49,11 +49,20 @@ loki.process "suricata" {
       signature   = "alert.signature",
       severity    = "alert.severity",
       dns_query   = "dns.rrname",
+      dns_rrtype  = "dns.rrtype",
+      dns_rcode   = "dns.rcode",
       tls_sni     = "tls.sni",
+      tls_version = "tls.version",
+      tls_issuer  = "tls.issuer",
       http_host   = "http.hostname",
       http_url    = "http.url",
       http_method = "http.http_method",
       http_status = "http.status",
+      http_user_agent    = "http.http_user_agent",
+      flow_bytes_to_server = "flow.bytes_toserver",
+      flow_bytes_to_client = "flow.bytes_toclient",
+      flow_pkts_to_server  = "flow.pkts_toserver",
+      flow_pkts_to_client  = "flow.pkts_toclient",
     }
   }
   stage.timestamp {
@@ -78,8 +87,19 @@ loki.process "suricata" {
       signature = "signature",
       severity  = "severity",
       dns_query = "dns_query",
+      dns_rrtype = "dns_rrtype",
+      dns_rcode  = "dns_rcode",
       tls_sni   = "tls_sni",
+      tls_version = "tls_version",
+      tls_issuer  = "tls_issuer",
       http_host = "http_host",
+      http_method = "http_method",
+      http_status = "http_status",
+      http_user_agent = "http_user_agent",
+      flow_bytes_to_server = "flow_bytes_to_server",
+      flow_bytes_to_client = "flow_bytes_to_client",
+      flow_pkts_to_server  = "flow_pkts_to_server",
+      flow_pkts_to_client  = "flow_pkts_to_client",
     }
   }
   forward_to = [loki.write.default.receiver]
