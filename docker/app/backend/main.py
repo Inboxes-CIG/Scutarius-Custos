@@ -832,7 +832,7 @@ if FRONTEND_DIR.exists():
 def index():
     index_file = FRONTEND_DIR / "index.html"
     if index_file.exists():
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache, must-revalidate"})
     return JSONResponse({"service": "Scutarius Custos", "version": VERSION})
 
 

@@ -328,3 +328,12 @@ pre.raw {
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .rules-table td, .rules-table th { padding-left: 6px; padding-right: 6px; }
+.rules-table { table-layout: fixed; }
+.rules-table th:nth-child(1) { width: 30%; }
+.rules-table th:nth-child(2) { width: 8%; }
+.rules-table th:nth-child(3) { width: 11%; }
+.rules-table th:nth-child(4) { width: 12%; }
+.rules-table th:nth-child(5) { width: 9%; }
+.rules-table th:nth-child(6) { width: 11%; }
+.rules-table th:nth-child(7) { width: 19%; }
+.rules-table input[type="number"], .rules-table input[type="text"] { width: 100% !important; }
